@@ -39,6 +39,7 @@ const store = require('./firestore');
 const ai = require('./ai');
 const { extractPdfText } = require('./pdf');
 const { attachWebSocketServer, getOnlineUserIds, getActiveRoomMemberCount } = require('./ws-firebase');
+const agent = require('./src/agent');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
@@ -740,6 +741,69 @@ app.post('/api/ai/schedule/apply', requireAuth, async (req, res) => {
     }
     res.status(201).json({ added, state: await store.getFullUserState(req.uid) });
   } catch (err) { respondError(res, err); }
+});
+
+/* ── Agent Core (Phase 3A: read-only) ────────── */
+// The agent never accepts a uid from the client or the model: req.uid is set by
+// requireAuth from a verified Firebase ID token and is the only identity used.
+function respondAgentError(res, err) {
+  if (agent.isAgentError(err)) {
+    return res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+  }
+  return respondError(res, err);
+}
+
+app.get('/api/agent/capabilities', requireAuth, (req, res) => {
+  const caps = agent.getAgentService().capabilities();
+  res.json({ ...caps, tools: caps.tools.map(t => ({ id: t.id, name: t.name, description: t.description, scope: t.scope, requiresApproval: t.requiresApproval, timeoutMs: t.timeoutMs })) });
+});
+
+app.post('/api/agent/plan', requireAuth, rateLimitAi, async (req, res) => {
+  try {
+    const plan = await agent.getAgentService().plan({ uid: req.uid, request: req.body?.request });
+    res.json({ summary: plan.summary, steps: plan.steps, planHash: plan.planHash, provider: plan.provider, repaired: plan.repaired });
+  } catch (err) { respondAgentError(res, err); }
+});
+
+app.post('/api/agent/runs', requireAuth, rateLimitAi, async (req, res) => {
+  try {
+    const idempotencyKey = String(req.get('Idempotency-Key') || req.body?.idempotencyKey || '').trim();
+    const { run, duplicate } = await agent.getAgentService().startRun({
+      uid: req.uid,
+      request: req.body?.request,
+      idempotencyKey: idempotencyKey || undefined
+    });
+    res.status(duplicate ? 200 : 201).json({
+      runId: run.runId,
+      duplicate,
+      status: run.status,
+      planHash: run.planHash,
+      error: run.error || null,
+      run
+    });
+  } catch (err) { respondAgentError(res, err); }
+});
+
+app.get('/api/agent/runs', requireAuth, async (req, res) => {
+  try {
+    const limit = store.clamp(Number(req.query?.limit) || 20, 1, 50);
+    res.json({ runs: await agent.getAgentService().listRuns({ uid: req.uid, limit }) });
+  } catch (err) { respondAgentError(res, err); }
+});
+
+app.get('/api/agent/runs/:id', requireAuth, async (req, res) => {
+  try {
+    res.json({ run: await agent.getAgentService().getRun({ uid: req.uid, runId: req.params.id }) });
+  } catch (err) { respondAgentError(res, err); }
+});
+
+// Approval issuance/consumption is intentionally NOT exposed in Phase 3A: write
+// execution is disabled, so any approval request is refused outright.
+app.post('/api/agent/approvals', requireAuth, (req, res) => {
+  res.status(403).json({
+    error: 'اعتماد التنفيذ الكتابي غير مفعّل في هذه المرحلة. الأدوات القرائية فقط متاحة.',
+    code: 'AGENT_WRITE_DISABLED'
+  });
 });
 
 /* ── Voice AI Ephemeral Token ────────────────── */
