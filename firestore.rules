@@ -1,0 +1,658 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // This security rules file assumes the following data structures for Taskly:
+    //
+    // Collection: users
+    // Document ID: {uid} (Firebase Auth UID)
+    // Fields:
+    //   - uid: string (required, immutable, == doc uid)
+    //   - username: string (required, 1..30 chars; 3..30 regex ^[a-zA-Z0-9_\x{0600}-\x{06FF}.-]{3,30}$ on update)
+    //   - usernameLower: string (required, == username.lower())
+    //   - email: string (required, 0..254 chars, immutable, valid email if non-empty)
+    //   - photoURL: string (required, 0..1000 chars, valid http/https URL or '')
+    //   - displayName: string (required, 0..40 chars)
+    //   - major: string (required, 0..50 chars)
+    //   - uni: string (required, 0..50 chars)
+    //   - coins: number (required, >= 0, immutable on client — server Admin SDK only)
+    //   - studyMinutes: number (required, >= 0, immutable on client — server Admin SDK only)
+    //   - completedTasks: number (required, >= 0, immutable on client — server Admin SDK only)
+    //   - xp: number (required, >= 0, immutable on client — server Admin SDK only)
+    //   - level: number (required, >= 1, immutable on client — server Admin SDK only)
+    //   - demo: bool (required, immutable on client)
+    //   - demoSeededAt: number (optional, >= 0, immutable on client)
+    //   - createdAtMs: number (required, >= 0, immutable)
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: usersPublic
+    // Document ID: {uid}
+    // Fields: uid, username, usernameLower, displayName, photoURL, major,
+    //         coins, studyMinutes, level, updatedAt (NO PII; server-only writes)
+    //
+    // Collection: userSettings
+    // Document ID: {uid}
+    // Fields:
+    //   - uid: string (required, immutable, == doc uid)
+    //   - theme: string (required, in ['light', 'dark', 'auto'])
+    //   - density: string (required, in ['comfortable', 'compact'])
+    //   - dailyHours: number (required, 0.5..16)
+    //   - focusMin: int (required, 5..120)
+    //   - breakMin: int (required, 1..60)
+    //   - weekStart: int (required, in [0, 1, 6])
+    //   - soundEnabled: bool (required)
+    //   - notifEnabled: bool (required)
+    //   - vibrateEnabled: bool (required)
+    //   - musicTrack: string (required, 1..20 chars)
+    //   - musicVolume: number (required, 0..1)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: subjects
+    // Document ID: {subjectId} (UUID, 1..64 chars)
+    // Fields:
+    //   - id: string (required, immutable, == subjectId)
+    //   - userId: string (required, immutable, == auth.uid)
+    //   - name: string (required, 1..60 chars)
+    //   - code: string (required, 0..20 chars)
+    //   - teacher: string (required, 0..50 chars)
+    //   - mark: number (required, 0..1000)
+    //   - weekly: number (required, 0..168)
+    //   - isHeavy: bool (required)
+    //   - createdAtMs: number (required, >= 0, immutable)
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (optional)
+    //
+    // Collection: tasks
+    // Document ID: {taskId} (UUID, 1..64 chars)
+    // Fields:
+    //   - id: string (required, immutable, == taskId)
+    //   - userId: string (required, immutable, == auth.uid)
+    //   - subjectId: string|null (required, null or 1..64 chars)
+    //   - title: string (required, 1..140 chars)
+    //   - due: string (required, 1..32 chars)
+    //   - importance: int (required, 1..3)
+    //   - est: int (required, 5..1440)
+    //   - done: bool (required; false on create)
+    //   - doneAt: string|null (required; null on create / when done==false; 1..32 chars when done==true)
+    //   - notes: string (required, 0..1000 chars)
+    //   - rewarded: bool (required; false on create, immutable on client update)
+    //   - created: string (required, 1..32 chars, immutable)
+    //   - createdAtMs: number (required, >= 0, immutable)
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (optional)
+    //
+    // Collection: exams
+    // Document ID: {examId} (UUID, 1..64 chars)
+    // Fields:
+    //   - id: string (required, immutable, == examId)
+    //   - userId: string (required, immutable, == auth.uid)
+    //   - subjectId: string|null (required, null or 1..64 chars)
+    //   - title: string (required, 1..100 chars)
+    //   - date: string (required, 1..32 chars)
+    //   - time: string (required, 0..20 chars)
+    //   - place: string (required, 0..60 chars)
+    //   - topics: list (required, <= 40 items of { t: string(<=120), d: bool })
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (optional)
+    //
+    // Collection: events
+    // Document ID: {eventId} (UUID, 1..64 chars)
+    // Fields:
+    //   - id: string (required, immutable, == eventId)
+    //   - userId: string (required, immutable, == auth.uid)
+    //   - subjectId: string (required, 0..64 chars)
+    //   - title: string (required, 1..100 chars)
+    //   - date: string (required, 1..32 chars)
+    //   - time: string (required, 0..20 chars)
+    //   - end: string (required, 0..20 chars)
+    //   - type: string (required, in ['lecture', 'study', 'other', 'exam', 'lab'])
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (optional)
+    //
+    // Collection: dailyGoals
+    // Document ID: {goalId} (UUID, 1..64 chars)
+    // Fields:
+    //   - id: string (required, immutable, == goalId)
+    //   - userId: string (required, immutable, == auth.uid)
+    //   - date: string (required, 1..32 chars)
+    //   - text: string (required, 1..100 chars)
+    //   - done: bool (required)
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (optional)
+    //
+    // Server-managed / Read-only collections (Admin SDK writes only):
+    //   - focusSessions/{sessionId}: owner read-only (userId)
+    //   - focusLocks/{lockId}: owner read-only (userId)
+    //   - schedules/{scheduleId}: owner read-only (userId)
+    //   - uploadedDocuments/{docId}: owner read-only (userId)
+    //   - aiConversations/{convId}: owner read-only (userId)
+    //   - coinTransactions/{txId}: owner read-only (userId)
+    //   - activeTimers/{uid}: owner read-only (uid)
+    //   - friendships/{pairId}: requester or addressee read-only (requesterId/addresseeId/userIds)
+    //   - studyRooms/{roomId}: authenticated read if status=='open' or hostId==auth.uid
+    //   - roomParticipants/{participantId}: authenticated read-only
+    //   - roomQuizzes/{quizId} (+ /answers/{ansId}): server-only, client reads denied
+    //   - storeItems/{itemId}: authenticated read-only
+    //   - userInventory/{invId}: owner read-only (userId/uid)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource by document ID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if user owns the resource based on document's uid field
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    // Check if user owns the resource based on document's userId field
+    function isDocUserIdOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.userId;
+    }
+
+    // Verify uid hasn't been tampered with on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure uid field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Verify userId matches authenticated user on create
+    function userIdUnchanged() {
+      return 'userId' in request.resource.data &&
+        request.resource.data.userId == request.auth.uid;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate document contains only allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length on a field
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validate optional string field
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() >= minLen &&
+         request.resource.data[field].size() <= maxLen);
+    }
+
+    // Validate URL format (must start with https:// or http://)
+    function isValidUrl(url) {
+      return url is string &&
+        (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    // Validate positive number on a field
+    function isPositive(field) {
+      return request.resource.data[field] is number && request.resource.data[field] > 0;
+    }
+
+    // Validate list type and size limit
+    function isValidList(list, maxSize) {
+      return list is list && list.size() <= maxSize;
+    }
+
+    // Validate single exam topic item { t: string, d: bool }
+    function isValidExamTopic(item) {
+      return item is map &&
+        item.keys().hasOnly(['t', 'd']) &&
+        item.keys().hasAll(['t', 'd']) &&
+        item.t is string && item.t.size() <= 120 &&
+        item.d is bool;
+    }
+
+    // Validate bounded chunk of exam topics (up to 40 items total)
+    function isValidExamTopicsRange(topics, offset) {
+      return (topics.size() <= offset + 0 || isValidExamTopic(topics[offset + 0])) &&
+        (topics.size() <= offset + 1 || isValidExamTopic(topics[offset + 1])) &&
+        (topics.size() <= offset + 2 || isValidExamTopic(topics[offset + 2])) &&
+        (topics.size() <= offset + 3 || isValidExamTopic(topics[offset + 3])) &&
+        (topics.size() <= offset + 4 || isValidExamTopic(topics[offset + 4])) &&
+        (topics.size() <= offset + 5 || isValidExamTopic(topics[offset + 5])) &&
+        (topics.size() <= offset + 6 || isValidExamTopic(topics[offset + 6])) &&
+        (topics.size() <= offset + 7 || isValidExamTopic(topics[offset + 7])) &&
+        (topics.size() <= offset + 8 || isValidExamTopic(topics[offset + 8])) &&
+        (topics.size() <= offset + 9 || isValidExamTopic(topics[offset + 9]));
+    }
+
+    function isValidExamTopics(topics) {
+      return isValidList(topics, 40) &&
+        isValidExamTopicsRange(topics, 0) &&
+        isValidExamTopicsRange(topics, 10) &&
+        isValidExamTopicsRange(topics, 20) &&
+        isValidExamTopicsRange(topics, 30);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(uid, data) {
+      let allowed = [
+        'uid', 'username', 'usernameLower', 'email', 'photoURL',
+        'displayName', 'major', 'uni', 'coins', 'studyMinutes',
+        'completedTasks', 'xp', 'level', 'demo', 'demoSeededAt',
+        'createdAtMs', 'createdAt', 'updatedAt'
+      ];
+      let required = [
+        'uid', 'username', 'usernameLower', 'email', 'photoURL',
+        'displayName', 'major', 'uni', 'coins', 'studyMinutes',
+        'completedTasks', 'xp', 'level', 'demo', 'createdAtMs',
+        'createdAt', 'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(required) &&
+        data.uid is string && data.uid == uid && uid.size() <= 128 &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 30 &&
+        data.usernameLower is string && data.usernameLower == data.username.lower() &&
+        data.email is string && data.email.size() <= 254 &&
+        (data.email == '' || isValidEmail(data.email)) &&
+        data.photoURL is string && data.photoURL.size() <= 1000 &&
+        (data.photoURL == '' || isValidUrl(data.photoURL)) &&
+        data.displayName is string && data.displayName.size() <= 40 &&
+        data.major is string && data.major.size() <= 50 &&
+        data.uni is string && data.uni.size() <= 50 &&
+        data.coins is number && data.coins >= 0 &&
+        data.studyMinutes is number && data.studyMinutes >= 0 &&
+        data.completedTasks is number && data.completedTasks >= 0 &&
+        data.xp is number && data.xp >= 0 &&
+        data.level is number && data.level >= 1 &&
+        data.demo is bool &&
+        (!('demoSeededAt' in data) || (data.demoSeededAt is number && data.demoSeededAt >= 0)) &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserSettings(uid, data) {
+      let allowed = [
+        'uid', 'theme', 'density', 'dailyHours', 'focusMin', 'breakMin',
+        'weekStart', 'soundEnabled', 'notifEnabled', 'vibrateEnabled',
+        'musicTrack', 'musicVolume', 'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        data.uid is string && data.uid == uid && uid.size() <= 128 &&
+        data.theme is string && data.theme in ['light', 'dark', 'auto'] &&
+        data.density is string && data.density in ['comfortable', 'compact'] &&
+        data.dailyHours is number && data.dailyHours >= 0.5 && data.dailyHours <= 16 &&
+        data.focusMin is int && data.focusMin >= 5 && data.focusMin <= 120 &&
+        data.breakMin is int && data.breakMin >= 1 && data.breakMin <= 60 &&
+        data.weekStart is int && data.weekStart in [0, 1, 6] &&
+        data.soundEnabled is bool &&
+        data.notifEnabled is bool &&
+        data.vibrateEnabled is bool &&
+        data.musicTrack is string && data.musicTrack.size() >= 1 && data.musicTrack.size() <= 20 &&
+        data.musicVolume is number && data.musicVolume >= 0 && data.musicVolume <= 1 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(subjectId, data) {
+      let allowed = [
+        'id', 'userId', 'name', 'code', 'teacher', 'mark', 'weekly',
+        'isHeavy', 'createdAtMs', 'createdAt', 'updatedAt'
+      ];
+      let required = [
+        'id', 'userId', 'name', 'code', 'teacher', 'mark', 'weekly',
+        'isHeavy', 'createdAtMs', 'createdAt'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(required) &&
+        subjectId.size() >= 1 && subjectId.size() <= 64 &&
+        data.id is string && data.id == subjectId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        validStringLength('name', 1, 60) &&
+        validStringLength('code', 0, 20) &&
+        validStringLength('teacher', 0, 50) &&
+        data.mark is number && data.mark >= 0 && data.mark <= 1000 &&
+        data.weekly is number && data.weekly >= 0 && data.weekly <= 168 &&
+        data.isHeavy is bool &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidTask(taskId, data) {
+      let allowed = [
+        'id', 'userId', 'subjectId', 'title', 'due', 'importance', 'est',
+        'done', 'doneAt', 'notes', 'rewarded', 'created', 'createdAtMs',
+        'createdAt', 'updatedAt'
+      ];
+      let required = [
+        'id', 'userId', 'subjectId', 'title', 'due', 'importance', 'est',
+        'done', 'doneAt', 'notes', 'rewarded', 'created', 'createdAtMs',
+        'createdAt'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(required) &&
+        taskId.size() >= 1 && taskId.size() <= 64 &&
+        data.id is string && data.id == taskId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        (data.subjectId == null || (data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 64)) &&
+        validStringLength('title', 1, 140) &&
+        validStringLength('due', 1, 32) &&
+        data.importance is int && data.importance >= 1 && data.importance <= 3 &&
+        data.est is int && data.est >= 5 && data.est <= 1440 &&
+        data.done is bool &&
+        ((data.done == false && data.doneAt == null) ||
+         (data.done == true && data.doneAt is string && data.doneAt.size() >= 1 && data.doneAt.size() <= 32)) &&
+        validStringLength('notes', 0, 1000) &&
+        data.rewarded is bool &&
+        validStringLength('created', 1, 32) &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidExam(examId, data) {
+      let allowed = [
+        'id', 'userId', 'subjectId', 'title', 'date', 'time', 'place',
+        'topics', 'createdAt', 'updatedAt'
+      ];
+      let required = [
+        'id', 'userId', 'subjectId', 'title', 'date', 'time', 'place',
+        'topics', 'createdAt'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(required) &&
+        examId.size() >= 1 && examId.size() <= 64 &&
+        data.id is string && data.id == examId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        (data.subjectId == null || (data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 64)) &&
+        validStringLength('title', 1, 100) &&
+        validStringLength('date', 1, 32) &&
+        validStringLength('time', 0, 20) &&
+        validStringLength('place', 0, 60) &&
+        isValidExamTopics(data.topics) &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidEvent(eventId, data) {
+      let allowed = [
+        'id', 'userId', 'subjectId', 'title', 'date', 'time', 'end',
+        'type', 'createdAt', 'updatedAt'
+      ];
+      let required = [
+        'id', 'userId', 'subjectId', 'title', 'date', 'time', 'end',
+        'type', 'createdAt'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(required) &&
+        eventId.size() >= 1 && eventId.size() <= 64 &&
+        data.id is string && data.id == eventId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        validStringLength('subjectId', 0, 64) &&
+        validStringLength('title', 1, 100) &&
+        validStringLength('date', 1, 32) &&
+        validStringLength('time', 0, 20) &&
+        validStringLength('end', 0, 20) &&
+        data.type is string && data.type in ['lecture', 'study', 'other', 'exam', 'lab'] &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidDailyGoal(goalId, data) {
+      let allowed = [
+        'id', 'userId', 'date', 'text', 'done', 'createdAt', 'updatedAt'
+      ];
+      let required = [
+        'id', 'userId', 'date', 'text', 'done', 'createdAt'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(required) &&
+        goalId.size() >= 1 && goalId.size() <= 64 &&
+        data.id is string && data.id == goalId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        validStringLength('date', 1, 32) &&
+        validStringLength('text', 1, 100) &&
+        data.done is bool &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Private user profile & server-managed rewards/stats (contains email PII)
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create, delete: if false;
+      allow update: if isOwner(uid) &&
+        isValidUser(uid, request.resource.data) &&
+        uidNotModified() &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['displayName', 'username', 'usernameLower', 'major', 'uni', 'photoURL', 'updatedAt']) &&
+        areImmutableFieldsUnchanged([
+          'uid', 'email', 'coins', 'studyMinutes', 'completedTasks',
+          'xp', 'level', 'demo', 'demoSeededAt', 'createdAtMs', 'createdAt'
+        ]) &&
+        (!('username' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          request.resource.data.username.matches('^[a-zA-Z0-9_\\x{0600}-\\x{06FF}.-]{3,30}$'));
+    }
+
+    // Non-PII public profile mirror (maintained exclusively by server Admin SDK)
+    match /usersPublic/{uid} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // User preferences & Pomodoro/music settings
+    match /userSettings/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+        isValidUserSettings(uid, request.resource.data) &&
+        uidUnchanged();
+      allow update: if isOwner(uid) &&
+        isValidUserSettings(uid, request.resource.data) &&
+        uidNotModified();
+      allow delete: if isOwner(uid);
+    }
+
+    // Study subjects
+    match /subjects/{subjectId} {
+      allow read: if isDocUserIdOwner();
+      allow create: if isAuthenticated() &&
+        isValidSubject(subjectId, request.resource.data) &&
+        userIdUnchanged();
+      allow update: if isDocUserIdOwner() &&
+        isValidSubject(subjectId, request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'userId', 'createdAt', 'createdAtMs']);
+      allow delete: if isDocUserIdOwner();
+    }
+
+    // Tasks (client cannot tamper with userId or flip/reset rewarded flag)
+    match /tasks/{taskId} {
+      allow read: if isDocUserIdOwner();
+      allow create: if isAuthenticated() &&
+        isValidTask(taskId, request.resource.data) &&
+        userIdUnchanged() &&
+        request.resource.data.rewarded == false &&
+        request.resource.data.done == false &&
+        request.resource.data.doneAt == null;
+      allow update: if isDocUserIdOwner() &&
+        isValidTask(taskId, request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'userId', 'rewarded', 'created', 'createdAt', 'createdAtMs']);
+      allow delete: if isDocUserIdOwner();
+    }
+
+    // Exams
+    match /exams/{examId} {
+      allow read: if isDocUserIdOwner();
+      allow create: if isAuthenticated() &&
+        isValidExam(examId, request.resource.data) &&
+        userIdUnchanged();
+      allow update: if isDocUserIdOwner() &&
+        isValidExam(examId, request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+      allow delete: if isDocUserIdOwner();
+    }
+
+    // Calendar events
+    match /events/{eventId} {
+      allow read: if isDocUserIdOwner();
+      allow create: if isAuthenticated() &&
+        isValidEvent(eventId, request.resource.data) &&
+        userIdUnchanged();
+      allow update: if isDocUserIdOwner() &&
+        isValidEvent(eventId, request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+      allow delete: if isDocUserIdOwner();
+    }
+
+    // Daily goals
+    match /dailyGoals/{goalId} {
+      allow read: if isDocUserIdOwner();
+      allow create: if isAuthenticated() &&
+        isValidDailyGoal(goalId, request.resource.data) &&
+        userIdUnchanged();
+      allow update: if isDocUserIdOwner() &&
+        isValidDailyGoal(goalId, request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']);
+      allow delete: if isDocUserIdOwner();
+    }
+
+    // Verified focus sessions (server calculates verified minutes & coins)
+    match /focusSessions/{sessionId} {
+      allow read: if isDocUserIdOwner();
+      allow write: if false;
+    }
+
+    // Focus lock state (server enforces daily usage limits)
+    match /focusLocks/{lockId} {
+      allow read: if isDocUserIdOwner();
+      allow write: if false;
+    }
+
+    // AI-generated study schedules (server-generated)
+    match /schedules/{scheduleId} {
+      allow read: if isDocUserIdOwner();
+      allow write: if false;
+    }
+
+    // Uploaded study PDFs metadata & summaries (server-generated)
+    match /uploadedDocuments/{docId} {
+      allow read: if isDocUserIdOwner();
+      allow write: if false;
+    }
+
+    // AI conversation history (server-generated)
+    match /aiConversations/{convId} {
+      allow read: if isDocUserIdOwner();
+      allow write: if false;
+    }
+
+    // Server-side coin ledger (immutable to clients)
+    match /coinTransactions/{txId} {
+      allow read: if isDocUserIdOwner();
+      allow write: if false;
+    }
+
+    // Server-side anti-cheat focus timer state
+    match /activeTimers/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    // Friendships (readable only by requester or addressee; server handles writes)
+    match /friendships/{pairId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.requesterId == request.auth.uid ||
+         resource.data.addresseeId == request.auth.uid ||
+         (resource.data.userIds is list && request.auth.uid in resource.data.userIds));
+      allow write: if false;
+    }
+
+    // Virtual focus study rooms
+    match /studyRooms/{roomId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.status == 'open' || resource.data.hostId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Study room participants & interaction scores (server-only writes prevent score cheating)
+    match /roomParticipants/{participantId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // Study room quizzes: server-only. Documents contain `questions[].correct`, so ANY
+    // client read would expose the answer key. The Admin SDK bypasses these rules, and the
+    // browser only ever receives a sanitised quiz over the authenticated WebSocket
+    // (ws-firebase.js strips `correct` before broadcast and grades answers server-side).
+    match /roomQuizzes/{quizId} {
+      allow read, write: if false;
+
+      match /answers/{ansId} {
+        allow read, write: if false;
+      }
+    }
+
+    // Store catalog (authenticated read-only; empty until Unity items are added)
+    match /storeItems/{itemId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // User inventory / purchased store items (owner read-only; server-only writes)
+    match /userInventory/{invId} {
+      allow read: if isAuthenticated() &&
+        (('userId' in resource.data && resource.data.userId == request.auth.uid) ||
+         ('uid' in resource.data && resource.data.uid == request.auth.uid));
+      allow write: if false;
+    }
+
+    // ===============================================================
+    // Default Deny Fallback
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

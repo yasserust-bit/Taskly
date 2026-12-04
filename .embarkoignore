@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.*
+.git/
+data/
+*.db
+*.db-shm
+*.db-wal
+Taskly (1).html
+taskly-roadmap.xlsx
+db.js
+ws.js
+server-firebase.js
+*-firebase-adminsdk-*.json
+serviceAccountKey.json

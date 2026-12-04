@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Taskly Orbit 3D · WebGL</title>
+<style>
+  *{box-sizing:border-box;margin:0}
+  html,body{height:100%;overflow:hidden;background:#0a0a0a;color:#f4f4f2;font-family:system-ui,-apple-system,sans-serif}
+  canvas{display:block;width:100%;height:100%}
+  .hud{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;padding:16px}
+  .top{display:flex;justify-content:space-between;align-items:center;gap:12px}
+  .badge{background:rgba(19,19,19,.82);border:1px solid #2e2e2c;padding:6px 14px;border-radius:99px;font-weight:700;font-size:14px;font-variant-numeric:tabular-nums}
+  .center{margin:auto;text-align:center;background:rgba(12,12,12,.9);border:1px solid #3a3a39;border-radius:20px;padding:24px 28px;max-width:380px;pointer-events:auto}
+  .center h2{margin-bottom:8px;font-size:22px}
+  .center p{color:#a3a3a0;font-size:14px;margin-bottom:16px;line-height:1.5}
+  .btn{background:#f4f4f2;color:#0a0a0a;border:0;padding:10px 22px;border-radius:12px;font-weight:700;cursor:pointer;font-size:15px}
+  .btn:hover{opacity:.9}
+  .controls{text-align:center;color:#9a9a97;font-size:12px}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div class="hud">
+  <div class="top">
+    <div class="badge">النتيجة: <span id="score">0</span></div>
+    <div class="badge">أعلى رقم: <span id="best">0</span></div>
+  </div>
+  <div class="center" id="menu">
+    <h2>Taskly Orbit 3D</h2>
+    <p>لعبة WebGL مدمجة في Taskly. تحرك يمين وشمال بالأسهم (أو A / D أو اللمس) عشان تجمع النجوم البيضاء وتتجنب المكعبات الحمراء.</p>
+    <button class="btn" id="startBtn">ابدأ اللعب</button>
+  </div>
+  <div class="center hidden" id="locked">
+    <h2>انتهى وقت التذكرة!</h2>
+    <p>وقتك المحدد في اللعبة خلص. ارجع ذاكر شوية واشتري تذكرة جديدة من المتجر.</p>
+  </div>
+  <div class="controls">الأسهم ← → أو A / D أو اسحب بالماوس / اللمس</div>
+</div>
+<script>
+'use strict';
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl', { antialias: true });
+const scoreEl = document.getElementById('score');
+const bestEl = document.getElementById('best');
+const menuEl = document.getElementById('menu');
+const lockedEl = document.getElementById('locked');
+
+let best = Number(localStorage.getItem('taskly.game.best') || 0);
+bestEl.textContent = best;
+
+let ticketExpired = false;
+let running = false;
+let shipX = 0;
+let targetX = 0;
+let score = 0;
+let speed = 14;
+let objects = [];
+let keys = { left: false, right: false };
+
+window.addEventListener('message', ev => {
+  if (ev.data && ev.data.type === 'ticket_expired') {
+    ticketExpired = true;
+    running = false;
+    menuEl.classList.add('hidden');
+    lockedEl.classList.remove('hidden');
+  }
+});
+
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.floor(innerWidth * dpr);
+  canvas.height = Math.floor(innerHeight * dpr);
+  if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Minimal WebGL 3D Cube Renderer
+const vsSrc = `
+  attribute vec3 aPos;
+  uniform mat4 uProj;
+  uniform mat4 uModel;
+  varying vec3 vPos;
+  void main() {
+    vPos = aPos;
+    gl_Position = uProj * uModel * vec4(aPos, 1.0);
+  }
+`;
+const fsSrc = `
+  precision mediump float;
+  uniform vec3 uColor;
+  varying vec3 vPos;
+  void main() {
+    float shade = 0.72 + 0.28 * (vPos.y + 0.5);
+    gl_FragColor = vec4(uColor * shade, 1.0);
+  }
+`;
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+
+const cubeVerts = new Float32Array([
+  -0.5,-0.5, 0.5,  0.5,-0.5, 0.5,  0.5, 0.5, 0.5, -0.5,-0.5, 0.5,  0.5, 0.5, 0.5, -0.5, 0.5, 0.5,
+  -0.5,-0.5,-0.5, -0.5, 0.5,-0.5,  0.5, 0.5,-0.5, -0.5,-0.5,-0.5,  0.5, 0.5,-0.5,  0.5,-0.5,-0.5,
+  -0.5, 0.5,-0.5, -0.5, 0.5, 0.5,  0.5, 0.5, 0.5, -0.5, 0.5,-0.5,  0.5, 0.5, 0.5,  0.5, 0.5,-0.5,
+  -0.5,-0.5,-0.5,  0.5,-0.5,-0.5,  0.5,-0.5, 0.5, -0.5,-0.5,-0.5,  0.5,-0.5, 0.5, -0.5,-0.5, 0.5,
+   0.5,-0.5,-0.5,  0.5, 0.5,-0.5,  0.5, 0.5, 0.5,  0.5,-0.5,-0.5,  0.5, 0.5, 0.5,  0.5,-0.5, 0.5,
+  -0.5,-0.5,-0.5, -0.5,-0.5, 0.5, -0.5, 0.5, 0.5, -0.5,-0.5,-0.5, -0.5, 0.5, 0.5, -0.5, 0.5,-0.5
+]);
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, cubeVerts, gl.STATIC_DRAW);
+const aPos = gl.getAttribLocation(prog, 'aPos');
+gl.enableVertexAttribArray(aPos);
+gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+
+const uProj = gl.getUniformLocation(prog, 'uProj');
+const uModel = gl.getUniformLocation(prog, 'uModel');
+const uColor = gl.getUniformLocation(prog, 'uColor');
+
+function perspective(fov, aspect, near, far) {
+  const f = 1 / Math.tan(fov / 2), nf = 1 / (near - far);
+  return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+}
+function modelMat(x, y, z, sx, sy, sz, rot) {
+  const c = Math.cos(rot), s = Math.sin(rot);
+  return new Float32Array([sx*c, sx*s, 0, 0, -sy*s, sy*c, 0, 0, 0, 0, sz, 0, x, y, z, 1]);
+}
+function drawBox(x, y, z, sx, sy, sz, rot, r, g, b) {
+  gl.uniformMatrix4fv(uModel, false, modelMat(x, y, z, sx, sy, sz, rot));
+  gl.uniform3f(uColor, r, g, b);
+  gl.drawArrays(gl.TRIANGLES, 0, 36);
+}
+
+function resetGame() {
+  if (ticketExpired) return;
+  shipX = 0; targetX = 0; score = 0; speed = 14; objects = [];
+  scoreEl.textContent = '0';
+  running = true;
+  menuEl.classList.add('hidden');
+}
+
+document.getElementById('startBtn').onclick = resetGame;
+window.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = true;
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
+});
+window.addEventListener('keyup', e => {
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+});
+canvas.addEventListener('pointermove', e => {
+  if (!running) return;
+  targetX = ((e.clientX / innerWidth) * 2 - 1) * 4.2;
+});
+
+let last = performance.now(), spawnT = 0, trackZ = 0;
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+
+  if (running && !ticketExpired) {
+    if (keys.left) targetX -= 7 * dt;
+    if (keys.right) targetX += 7 * dt;
+    targetX = Math.max(-4.2, Math.min(4.2, targetX));
+    shipX += (targetX - shipX) * Math.min(1, dt * 12);
+    speed = Math.min(34, speed + dt * 0.35);
+    trackZ = (trackZ + speed * dt) % 4;
+    spawnT += dt;
+    if (spawnT > 0.38) {
+      spawnT = 0;
+      const isOrb = Math.random() < 0.38;
+      objects.push({
+        x: (Math.random() * 2 - 1) * 4.0,
+        z: -55,
+        orb: isOrb,
+        rot: Math.random() * Math.PI
+      });
+    }
+    for (let i = objects.length - 1; i >= 0; i--) {
+      const o = objects[i];
+      o.z += speed * dt;
+      o.rot += dt * 2.2;
+      if (o.z > -4.6 && o.z < -3.3 && Math.abs(o.x - shipX) < (o.orb ? 0.95 : 0.85)) {
+        if (o.orb) {
+          score += 25;
+          scoreEl.textContent = score;
+          if (score > best) { best = score; bestEl.textContent = best; localStorage.setItem('taskly.game.best', best); }
+          objects.splice(i, 1);
+          continue;
+        } else {
+          running = false;
+          menuEl.querySelector('h2').textContent = `انتهت الجولة · ${score} نقطة`;
+          menuEl.querySelector('button').textContent = 'العب تاني';
+          menuEl.classList.remove('hidden');
+          break;
+        }
+      }
+      if (o.z > 2) {
+        if (!o.orb) {
+          score += 2;
+          scoreEl.textContent = score;
+          if (score > best) { best = score; bestEl.textContent = best; localStorage.setItem('taskly.game.best', best); }
+        }
+        objects.splice(i, 1);
+      }
+    }
+  }
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.clearColor(0.04, 0.04, 0.045, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(uProj, false, perspective(Math.PI / 3, canvas.width / canvas.height, 0.1, 100));
+
+  // Floor lane markers
+  for (let z = -56 + trackZ; z < 2; z += 4) {
+    drawBox(-4.8, -1.6, z, 0.12, 0.12, 2.2, 0, 0.25, 0.25, 0.25);
+    drawBox(4.8, -1.6, z, 0.12, 0.12, 2.2, 0, 0.25, 0.25, 0.25);
+    drawBox(0, -1.65, z, 0.08, 0.04, 1.2, 0, 0.16, 0.16, 0.16);
+  }
+  // Player ship
+  drawBox(shipX, -1.0, -4.0, 0.85, 0.35, 1.1, (shipX - targetX) * 0.12, 0.95, 0.95, 0.94);
+  // Objects
+  for (const o of objects) {
+    if (o.orb) drawBox(o.x, -0.9, o.z, 0.55, 0.55, 0.55, o.rot, 0.95, 0.85, 0.35);
+    else drawBox(o.x, -0.8, o.z, 0.95, 0.95, 0.95, o.rot * 0.3, 0.88, 0.24, 0.24);
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

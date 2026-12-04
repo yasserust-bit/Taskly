@@ -1,0 +1,26 @@
+node_modules/
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-shm
+*.db-wal
+firebase-debug.log
+.firebase/
+serviceAccountKey.json
+*-firebase-adminsdk-*.json
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local tooling / scratch files
+.freebuff/
+.tmp-*
+*.log
+coverage/
+.DS_Store
+Thumbs.db
