@@ -1308,6 +1308,26 @@ async function importUserData(userId, data) {
   }
 }
 
+/* ── Lightweight User Summary ────────────────── */
+
+// Minimal read used by read-only agent tools; avoids the 11-query aggregate
+// when only the economy counters are needed.
+async function getUserSummary(userId) {
+  if (!db) throw new Error('Firestore غير مهيأ');
+  const snap = await db.collection('users').doc(userId).get();
+  if (!snap.exists) return null;
+  const u = snap.data();
+  return {
+    uid: userId,
+    displayName: u.displayName || u.username || '',
+    coins: u.coins || 0,
+    xp: u.xp || 0,
+    level: u.level || 1,
+    studyMinutes: u.studyMinutes || 0,
+    completedTasks: u.completedTasks || 0
+  };
+}
+
 /* ── Full State Aggregator ───────────────────── */
 
 async function getFullUserState(userId) {
@@ -1383,7 +1403,7 @@ async function getFullUserState(userId) {
 
 module.exports = {
   uid, today, addDays, clamp, isHeavyName, verifyIdToken,
-  getOrCreateUser, updateUserProfile, updateSettings, getFullUserState,
+  getOrCreateUser, updateUserProfile, updateSettings, getFullUserState, getUserSummary,
   awardCoins, getCoinLedger,
   getSubjects, createSubject, updateSubject, deleteSubject,
   getTasks, createTask, toggleTask, updateTask, deleteTask,
