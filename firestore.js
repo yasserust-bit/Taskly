@@ -337,6 +337,12 @@ async function toggleTask(userId, taskId) {
   let paidTotal = null;
 
   await db.runTransaction(async t => {
+    // The callback is re-run from scratch when Firestore retries a contended
+    // transaction, so per-attempt outcome must be reset or an aborted attempt
+    // could report a reward that was never committed.
+    coinsEarned = 0;
+    paidTotal = null;
+
     // ── All reads first (Firestore requires reads before writes) ──
     const snap = await t.get(taskRef);
     if (!snap.exists || snap.data().userId !== userId) throw new Error('المهمة غير موجودة');
