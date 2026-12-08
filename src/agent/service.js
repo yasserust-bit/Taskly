@@ -37,9 +37,9 @@ function createAgentService({ registry, planner, runStore, approvals = null, clo
 
     capabilities() {
       return {
-        phase: '3a',
-        writeExecutionEnabled: false,
-        approvalsEnabled: false,
+        phase: '3b',
+        writeExecutionEnabled: registry.writeExecutionEnabled,
+        approvalsEnabled: Boolean(approvals),
         maxSteps: planner.maxSteps,
         tools: registry.list()
       };
@@ -122,7 +122,9 @@ function createAgentService({ registry, planner, runStore, approvals = null, clo
         runStore,
         signal,
         verify,
-        clock
+        clock,
+        approvals,
+        approvalTokens: null
       });
 
       const completedAtMs = result.completedAtMs;
@@ -147,6 +149,129 @@ function createAgentService({ registry, planner, runStore, approvals = null, clo
 
     async listRuns({ uid, limit = 20 }) {
       return runStore.listRuns(uid, limit);
+    },
+
+    /**
+     * Mint an approval token for one pending write step of a stored run.
+     */
+    async requestApproval({ uid, runId, stepId }) {
+      if (!approvals) throw new AgentError('AGENT_APPROVAL_NOT_CONFIGURED', 'الموافقات غير مُعدّة على السيرفر.');
+      const run = await runStore.getRun(runId, uid);
+      const plan = run.plan;
+      if (!plan || !Array.isArray(plan.steps)) throw new AgentError('AGENT_NOT_FOUND', 'الخطة غير موجودة.');
+      const step = plan.steps.find(s => s.stepId === stepId);
+      if (!step) throw new AgentError('AGENT_NOT_FOUND', 'الخطوة غير موجودة في الخطة.');
+      const tool = registry.get(step.toolId);
+      if (tool.scope !== 'write') throw new AgentError('AGENT_INVALID_REQUEST', 'الموافقات تُطلب فقط لأدوات الكتابة.');
+      const rec = await approvals.requestApproval({ uid, runId, planHash: run.planHash, step, tool });
+      // persist approval record reference in run store? store minimal
+      await runStore.updateRun(runId, uid, { lastApprovalId: rec.approvalId });
+      return rec;
+    },
+
+    /**
+     * Consume an approval and execute the corresponding single step.
+     */
+    async approveApproval({ uid, runId, stepId, token }) {
+      if (!approvals) throw new AgentError('AGENT_APPROVAL_NOT_CONFIGURED', 'الموافقات غير مُعدّة على السيرفر.');
+      const run = await runStore.getRun(runId, uid);
+      const plan = run.plan;
+      if (!plan || !Array.isArray(plan.steps)) throw new AgentError('AGENT_NOT_FOUND', 'الخطة غير موجودة.');
+      const step = plan.steps.find(s => s.stepId === stepId);
+      if (!step) throw new AgentError('AGENT_NOT_FOUND', 'الخطوة غير موجودة في الخطة.');
+      const tool = registry.get(step.toolId);
+      if (tool.scope !== 'write') throw new AgentError('AGENT_INVALID_REQUEST', 'الخطوة ليست كتابية.');
+
+      // validate args
+      const checked = registry.validateCall({ toolId: step.toolId, args: step.arguments, allowWrite: true });
+
+      // consume approval (throws on mismatch/expired/used)
+      await approvals.consumeApproval({ uid, token, runId, planHash: run.planHash, step, tool: checked.tool });
+
+      // execute single step
+      const record = {
+        stepId: step.stepId,
+        index: plan.steps.indexOf(step),
+        toolId: step.toolId,
+        scope: checked.tool.scope,
+        requiresApproval: checked.tool.requiresApproval,
+        arguments: step.arguments,
+        explanation: step.explanation,
+        expectedResult: step.expectedResult,
+        dependencies: step.dependencies || [],
+        status: 'running',
+        attempts: 1,
+        startedAtMs: clock.now(),
+        finishedAtMs: null,
+        durationMs: null,
+        output: null,
+        outputSummary: '',
+        error: null,
+        verification: null
+      };
+
+      let output;
+      try {
+        output = await (async () => {
+          return await new Promise((resolve, reject) => {
+            const ctrl = new AbortController();
+            const t = setTimeout(() => { ctrl.abort(); reject(new AgentError('AGENT_TIMEOUT', 'تجاوزت الخطوة الحد الزمني.')); }, checked.tool.timeoutMs);
+            Promise.resolve().then(() => checked.tool.handler(checked.args, { uid, runId, stepId: step.stepId, signal: ctrl.signal, clock }))
+              .then(v => { clearTimeout(t); resolve(v); }, e => { clearTimeout(t); reject(e); });
+          });
+        })();
+      } catch (err) {
+        const isAgent = err instanceof AgentError;
+        record.status = isAgent && err.code === 'AGENT_TIMEOUT' ? 'timed_out' : 'failed';
+        record.error = { code: isAgent ? err.code : 'AGENT_STEP_FAILED', message: isAgent ? err.message : 'تعذر تنفيذ هذه الخطوة.' };
+        record.finishedAtMs = clock.now();
+        record.durationMs = record.finishedAtMs - record.startedAtMs;
+        await runStore.appendStep(runId, uid, record);
+        throw err;
+      }
+
+      // verify
+      let verification = { verified: true, checks: [] };
+      try {
+        verification = await (require('./verifier').verifyStep)({ tool: checked.tool, args: checked.args, output, ctx: { uid, runId, stepId: step.stepId } });
+      } catch (e) {
+        verification = { verified: false, checks: [], error: 'verification_read_failed' };
+      }
+      record.status = verification.verified ? 'succeeded' : 'verification_failed';
+      record.output = output;
+      record.outputSummary = JSON.stringify(output).slice(0, 1200);
+      record.verification = verification;
+      record.finishedAtMs = clock.now();
+      record.durationMs = record.finishedAtMs - record.startedAtMs;
+      await runStore.appendStep(runId, uid, record);
+
+      // update run status based on remaining pending steps
+      const freshRun = await runStore.getRun(runId, uid);
+      const pending = (plan.steps || []).filter(s => {
+        const rec = (freshRun.steps || []).find(r => r.stepId === s.stepId);
+        return !rec || rec.status === 'pending_approval' || rec.status === 'pending';
+      });
+      const allDone = (plan.steps || []).every(s => {
+        const rec = (freshRun.steps || []).find(r => r.stepId === s.stepId);
+        return rec && rec.status === 'succeeded';
+      });
+      const newStatus = allDone ? 'completed' : (pending.length ? 'awaiting_approval' : 'completed_with_errors');
+      await runStore.updateRun(runId, uid, { status: newStatus });
+
+      return { runId, stepId, status: record.status, output, verification };
+    },
+
+    /**
+     * Reject a pending approval (no execution).
+     */
+    async rejectApproval({ uid, runId, stepId }) {
+      const run = await runStore.getRun(runId, uid);
+      const stepRec = (run.steps || []).find(s => s.stepId === stepId);
+      if (stepRec) {
+        await runStore.appendStep(runId, uid, { ...stepRec, status: 'rejected' });
+      }
+      await runStore.updateRun(runId, uid, { status: 'completed_with_errors' });
+      return { runId, stepId, status: 'rejected' };
     }
   };
 }

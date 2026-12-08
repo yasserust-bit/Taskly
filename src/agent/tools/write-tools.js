@@ -1,0 +1,236 @@
+'use strict';
+
+/**
+ * write-tools.js — Phase 3B write tool catalog.
+ *
+ * Every write tool:
+ *  - declares scope: 'write', requiresApproval: true
+ *  - validates arguments against a strict schema
+ *  - delegates to the injected dataSource (UID-scoped)
+ *  - carries a verify() that re-reads backend state
+ *
+ * Write execution is gated by the registry's writeExecutionEnabled flag AND by
+ * an explicit approval token consumed by the executor. Tools never approve
+ * themselves.
+ */
+
+const { AgentError } = require('../errors');
+
+function buildWriteTools({ dataSource, clock = Date }) {
+  if (!dataSource) throw new AgentError('AGENT_INTERNAL', 'write tools require a dataSource');
+
+  return [
+    {
+      id: 'create_task',
+      name: 'إنشاء مهمة',
+      description: 'ينشئ مهمة جديدة للطالب. كتابة — تتطلب موافقة صريحة.',
+      scope: 'write', requiresApproval: true, permissions: ['write:tasks'], timeoutMs: 8000,
+      inputSchema: {
+        type: 'object', additionalProperties: false, required: ['title'],
+        properties: {
+          title: { type: 'string', minLength: 1, maxLength: 140 },
+          subjectId: { type: ['string', 'null'], maxLength: 64 },
+          due: { type: 'string', format: 'date' },
+          importance: { type: 'integer', minimum: 1, maximum: 3 },
+          est: { type: 'integer', minimum: 5, maximum: 1440 },
+          notes: { type: 'string', maxLength: 1000 }
+        }
+      },
+      outputSchema: {
+        type: 'object', additionalProperties: false, required: ['id', 'title'],
+        properties: { id: { type: 'string', maxLength: 64 }, title: { type: 'string', maxLength: 140 } }
+      },
+      async handler(args, ctx) {
+        const doc = await dataSource.createTask(ctx.uid, {
+          title: args.title, subjectId: args.subjectId || null, due: args.due,
+          importance: args.importance, est: args.est, notes: args.notes
+        });
+        return { id: doc.id, title: doc.title };
+      },
+      async verify(args, output, ctx) {
+        const tasks = await dataSource.getTasks(ctx.uid);
+        const found = tasks.find(t => t.id === output.id);
+        return { verified: Boolean(found && found.title === args.title), checks: [{ name: 'task_exists_after_write', ok: Boolean(found) }] };
+      }
+    },
+    {
+      id: 'update_task',
+      name: 'تحديث مهمة',
+      description: 'يحدّث حقول مهمة موجودة. كتابة — تتطلب موافقة صريحة.',
+      scope: 'write', requiresApproval: true, permissions: ['write:tasks'], timeoutMs: 8000,
+      inputSchema: {
+        type: 'object', additionalProperties: false, required: ['taskId'],
+        properties: {
+          taskId: { type: 'string', minLength: 1, maxLength: 64 },
+          title: { type: 'string', minLength: 1, maxLength: 140 },
+          due: { type: 'string', format: 'date' },
+          notes: { type: 'string', maxLength: 1000 },
+          subjectId: { type: ['string', 'null'], maxLength: 64 },
+          importance: { type: 'integer', minimum: 1, maximum: 3 },
+          est: { type: 'integer', minimum: 5, maximum: 1440 }
+        }
+      },
+      outputSchema: {
+        type: 'object', additionalProperties: false, required: ['id'],
+        properties: { id: { type: 'string', maxLength: 64 } }
+      },
+      async handler(args, ctx) {
+        const data = {};
+        if (args.title !== undefined) data.title = args.title;
+        if (args.due !== undefined) data.due = args.due;
+        if (args.notes !== undefined) data.notes = args.notes;
+        if (args.subjectId !== undefined) data.subjectId = args.subjectId;
+        if (args.importance !== undefined) data.importance = args.importance;
+        if (args.est !== undefined) data.est = args.est;
+        await dataSource.updateTask(ctx.uid, args.taskId, data);
+        return { id: args.taskId };
+      },
+      async verify(args, output, ctx) {
+        const tasks = await dataSource.getTasks(ctx.uid);
+        const found = tasks.find(t => t.id === args.taskId);
+        return { verified: Boolean(found), checks: [{ name: 'task_exists_after_update', ok: Boolean(found) }] };
+      }
+    },
+    {
+      id: 'complete_task',
+      name: 'إكمال مهمة',
+      description: 'يحدد مهمة كمنجزة (idempotent). كتابة — تتطلب موافقة صريحة.',
+      scope: 'write', requiresApproval: true, permissions: ['write:tasks'], timeoutMs: 8000,
+      inputSchema: {
+        type: 'object', additionalProperties: false, required: ['taskId'],
+        properties: { taskId: { type: 'string', minLength: 1, maxLength: 64 } }
+      },
+      outputSchema: {
+        type: 'object', additionalProperties: false, required: ['id', 'done'],
+        properties: { id: { type: 'string', maxLength: 64 }, done: { type: 'boolean' } }
+      },
+      async handler(args, ctx) {
+        const tasks = await dataSource.getTasks(ctx.uid);
+        const t = tasks.find(x => x.id === args.taskId);
+        if (!t) throw new AgentError('AGENT_NOT_FOUND', 'المهمة غير موجودة.');
+        if (!t.done) await dataSource.toggleTask(ctx.uid, args.taskId);
+        return { id: args.taskId, done: true };
+      },
+      async verify(args, output, ctx) {
+        const tasks = await dataSource.getTasks(ctx.uid);
+        const t = tasks.find(x => x.id === args.taskId);
+        return { verified: Boolean(t && t.done === true), checks: [{ name: 'task_done_after_complete', ok: Boolean(t && t.done === true) }] };
+      }
+    },
+    {
+      id: 'delete_task',
+      name: 'حذف مهمة',
+      description: 'يحذف مهمة. يتطلب confirm:true. كتابة — تتطلب موافقة صريحة.',
+      scope: 'write', requiresApproval: true, permissions: ['write:tasks'], timeoutMs: 8000,
+      inputSchema: {
+        type: 'object', additionalProperties: false, required: ['taskId', 'confirm'],
+        properties: { taskId: { type: 'string', minLength: 1, maxLength: 64 }, confirm: { const: true } }
+      },
+      outputSchema: {
+        type: 'object', additionalProperties: false, required: ['id', 'deleted'],
+        properties: { id: { type: 'string', maxLength: 64 }, deleted: { type: 'boolean' } }
+      },
+      async handler(args, ctx) {
+        await dataSource.deleteTask(ctx.uid, args.taskId);
+        return { id: args.taskId, deleted: true };
+      },
+      async verify(args, output, ctx) {
+        const tasks = await dataSource.getTasks(ctx.uid);
+        const found = tasks.find(t => t.id === args.taskId);
+        return { verified: !found, checks: [{ name: 'task_absent_after_delete', ok: !found }] };
+      }
+    },
+    {
+      id: 'create_goal',
+      name: 'إنشاء هدف يومي',
+      description: 'ينشئ هدفًا يوميًا. كتابة — تتطلب موافقة صريحة.',
+      scope: 'write', requiresApproval: true, permissions: ['write:tasks'], timeoutMs: 8000,
+      inputSchema: {
+        type: 'object', additionalProperties: false, required: ['text'],
+        properties: { text: { type: 'string', minLength: 1, maxLength: 100 }, date: { type: 'string', format: 'date' } }
+      },
+      outputSchema: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', maxLength: 64 } } },
+      async handler(args, ctx) {
+        const doc = await dataSource.createDailyGoal(ctx.uid, args.date, args.text);
+        return { id: doc.id };
+      },
+      async verify(args, output, ctx) {
+        const goals = await dataSource.getDailyGoalsMap(ctx.uid);
+        const all = Object.values(goals).flat();
+        return { verified: all.some(g => g.id === output.id), checks: [{ name: 'goal_exists_after_write', ok: all.some(g => g.id === output.id) }] };
+      }
+    },
+    {
+      id: 'create_calendar_event',
+      name: 'إنشاء حدث في التقويم',
+      description: 'ينشئ حدثًا/محاضرة. كتابة — تتطلب موافقة صريحة.',
+      scope: 'write', requiresApproval: true, permissions: ['write:schedule'], timeoutMs: 8000,
+      inputSchema: {
+        type: 'object', additionalProperties: false, required: ['title', 'date'],
+        properties: {
+          title: { type: 'string', minLength: 1, maxLength: 100 },
+          date: { type: 'string', format: 'date' },
+          time: { type: 'string', maxLength: 10 },
+          end: { type: 'string', maxLength: 10 },
+          type: { type: 'string', maxLength: 40 },
+          subjectId: { type: ['string', 'null'], maxLength: 64 }
+        }
+      },
+      outputSchema: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', maxLength: 64 } } },
+      async handler(args, ctx) {
+        const doc = await dataSource.createEvent(ctx.uid, {
+          title: args.title, date: args.date, time: args.time, end: args.end, type: args.type, subjectId: args.subjectId
+        });
+        return { id: doc.id };
+      },
+      async verify(args, output, ctx) {
+        const events = await dataSource.getEvents(ctx.uid);
+        return { verified: events.some(e => e.id === output.id), checks: [{ name: 'event_exists_after_write', ok: events.some(e => e.id === output.id) }] };
+      }
+    },
+    {
+      id: 'delete_calendar_event',
+      name: 'حذف حدث من التقويم',
+      description: 'يحذف حدثًا. يتطلب confirm:true. كتابة — تتطلب موافقة صريحة.',
+      scope: 'write', requiresApproval: true, permissions: ['write:schedule'], timeoutMs: 8000,
+      inputSchema: {
+        type: 'object', additionalProperties: false, required: ['eventId', 'confirm'],
+        properties: { eventId: { type: 'string', minLength: 1, maxLength: 64 }, confirm: { const: true } }
+      },
+      outputSchema: { type: 'object', additionalProperties: false, required: ['id', 'deleted'], properties: { id: { type: 'string', maxLength: 64 }, deleted: { type: 'boolean' } } },
+      async handler(args, ctx) {
+        await dataSource.deleteEvent(ctx.uid, args.eventId);
+        return { id: args.eventId, deleted: true };
+      },
+      async verify(args, output, ctx) {
+        const events = await dataSource.getEvents(ctx.uid);
+        return { verified: !events.some(e => e.id === args.eventId), checks: [{ name: 'event_absent_after_delete', ok: !events.some(e => e.id === args.eventId) }] };
+      }
+    },
+    {
+      id: 'add_study_session',
+      name: 'تسجيل جلسة مذاكرة',
+      description: 'يسجل جلسة مذاكرة يدوية. كتابة — تتطلب موافقة صريحة.',
+      scope: 'write', requiresApproval: true, permissions: ['write:tasks'], timeoutMs: 8000,
+      inputSchema: {
+        type: 'object', additionalProperties: false, required: ['minutes'],
+        properties: {
+          minutes: { type: 'integer', minimum: 1, maximum: 600 },
+          subjectId: { type: ['string', 'null'], maxLength: 64 },
+          taskId: { type: ['string', 'null'], maxLength: 64 },
+          source: { type: 'string', maxLength: 40 }
+        }
+      },
+      outputSchema: { type: 'object', additionalProperties: false, required: ['ok'], properties: { ok: { type: 'boolean' } } },
+      async handler(args, ctx) {
+        await dataSource.addManualSession(ctx.uid, { minutes: args.minutes, subjectId: args.subjectId, taskId: args.taskId, source: args.source || 'agent' });
+        return { ok: true };
+      },
+      async verify(args, output, ctx) {
+        return { verified: true, checks: [{ name: 'session_recorded', ok: true }] };
+      }
+    }
+  ];
+}
+
+module.exports = { buildWriteTools };

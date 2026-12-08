@@ -806,6 +806,153 @@ app.post('/api/agent/approvals', requireAuth, (req, res) => {
   });
 });
 
+/* ── Agent Approvals (Phase 3B) ─────────────── */
+app.get('/api/agent/approvals', requireAuth, async (req, res) => {
+  // list pending approvals is not stored centrally; return empty scaffold
+  res.json({ approvals: [] });
+});
+
+app.post('/api/agent/approvals', requireAuth, rateLimitAi, async (req, res) => {
+  try {
+    const { runId, stepId } = req.body || {};
+    const rec = await agent.getAgentService().requestApproval({ uid: req.uid, runId, stepId });
+    res.status(201).json(rec);
+  } catch (err) { respondAgentError(res, err); }
+});
+
+app.post('/api/agent/approvals/:id/approve', requireAuth, rateLimitAi, async (req, res) => {
+  try {
+    const { runId, stepId, token } = req.body || {};
+    const result = await agent.getAgentService().approveApproval({ uid: req.uid, runId, stepId, token: token || req.params.id });
+    res.json(result);
+  } catch (err) { respondAgentError(res, err); }
+});
+
+app.post('/api/agent/approvals/:id/reject', requireAuth, async (req, res) => {
+  try {
+    const { runId, stepId } = req.body || {};
+    const result = await agent.getAgentService().rejectApproval({ uid: req.uid, runId, stepId: stepId || req.params.id });
+    res.json(result);
+  } catch (err) { respondAgentError(res, err); }
+});
+
+/* ── Agent Conversations ───────────────────── */
+app.get('/api/agent/conversations', requireAuth, async (req, res) => {
+  try {
+    const list = await agent.getAgentService().conversations.list(req.uid, Number(req.query?.limit) || 50);
+    res.json({ conversations: list });
+  } catch (err) { respondAgentError(res, err); }
+});
+app.post('/api/agent/conversations', requireAuth, async (req, res) => {
+  try {
+    const conv = await agent.getAgentService().conversations.create(req.uid, req.body || {});
+    res.status(201).json({ conversation: conv });
+  } catch (err) { respondAgentError(res, err); }
+});
+app.get('/api/agent/conversations/:id', requireAuth, async (req, res) => {
+  try {
+    const conv = await agent.getAgentService().conversations.get(req.uid, req.params.id);
+    res.json({ conversation: conv });
+  } catch (err) { respondAgentError(res, err); }
+});
+app.patch('/api/agent/conversations/:id', requireAuth, async (req, res) => {
+  try {
+    await agent.getAgentService().conversations.rename(req.uid, req.params.id, req.body?.title);
+    res.json({ ok: true });
+  } catch (err) { respondAgentError(res, err); }
+});
+app.delete('/api/agent/conversations/:id', requireAuth, async (req, res) => {
+  try {
+    await agent.getAgentService().conversations.remove(req.uid, req.params.id);
+    res.json({ ok: true });
+  } catch (err) { respondAgentError(res, err); }
+});
+app.post('/api/agent/conversations/:id/messages', requireAuth, async (req, res) => {
+  try {
+    const id = await agent.getAgentService().conversations.appendMessage(req.uid, req.params.id, {
+      role: req.body?.role || 'user',
+      content: String(req.body?.content || ''),
+      runId: req.body?.runId || null,
+      toolCalls: req.body?.toolCalls || null
+    });
+    res.status(201).json({ id });
+  } catch (err) { respondAgentError(res, err); }
+});
+
+/* ── Agent Memory ──────────────────────────── */
+app.get('/api/agent/memories', requireAuth, async (req, res) => {
+  try {
+    const list = await agent.getAgentService().memories.list(req.uid, Number(req.query?.limit) || 100);
+    res.json({ memories: list });
+  } catch (err) { respondAgentError(res, err); }
+});
+app.post('/api/agent/memories', requireAuth, async (req, res) => {
+  try {
+    const rec = await agent.getAgentService().memories.create(req.uid, req.body || {});
+    res.status(201).json({ memory: rec });
+  } catch (err) { respondAgentError(res, err); }
+});
+app.delete('/api/agent/memories/:id', requireAuth, async (req, res) => {
+  try {
+    await agent.getAgentService().memories.remove(req.uid, req.params.id);
+    res.json({ ok: true });
+  } catch (err) { respondAgentError(res, err); }
+});
+
+/* ── Voice Sessions ────────────────────────── */
+app.post('/api/voice/session', requireAuth, rateLimitAi, async (req, res) => {
+  try {
+    const provider = String(req.body?.provider || 'auto');
+    const session = agent.getAgentService().voice.create({ uid: req.uid, provider, mode: req.body?.mode || 'audio' });
+    const status = agent.getAgentService().providerConfig.getProviderStatus();
+    res.status(201).json({ session, providerStatus: status });
+  } catch (err) { respondAgentError(res, err); }
+});
+app.get('/api/voice/session/:id', requireAuth, async (req, res) => {
+  try {
+    const s = agent.getAgentService().voice.get(req.params.id, req.uid);
+    res.json({ session: s });
+  } catch (err) { respondAgentError(res, err); }
+});
+app.post('/api/voice/session/:id/close', requireAuth, async (req, res) => {
+  try {
+    const r = agent.getAgentService().voice.close(req.params.id, req.uid);
+    res.json(r);
+  } catch (err) { respondAgentError(res, err); }
+});
+
+/* ── Integrations ──────────────────────────── */
+app.get('/api/integrations', requireAuth, async (req, res) => {
+  try {
+    const svc = agent.getAgentService().integrations;
+    const conns = await svc.listConnections(req.uid);
+    res.json({ status: svc.status(), connections: conns });
+  } catch (err) { respondAgentError(res, err); }
+});
+app.post('/api/integrations/:provider/connect', requireAuth, async (req, res) => {
+  try {
+    const r = await agent.getAgentService().integrations.connect(req.uid, req.params.provider);
+    res.json(r);
+  } catch (err) { respondAgentError(res, err); }
+});
+app.get('/api/integrations/:provider/status', requireAuth, async (req, res) => {
+  try {
+    const r = await agent.getAgentService().integrations.getStatus(req.uid, req.params.provider);
+    res.json(r);
+  } catch (err) { respondAgentError(res, err); }
+});
+app.post('/api/integrations/:provider/disconnect', requireAuth, async (req, res) => {
+  try {
+    const r = await agent.getAgentService().integrations.disconnect(req.uid, req.params.provider);
+    res.json(r);
+  } catch (err) { respondAgentError(res, err); }
+});
+
+/* ── Provider Config ───────────────────────── */
+app.get('/api/agent/provider-status', requireAuth, (req, res) => {
+  res.json(agent.getAgentService().providerConfig.getProviderStatus());
+});
+
 /* ── Voice AI Ephemeral Token ────────────────── */
 app.post('/api/ai/voice/token', requireAuth, rateLimitAi, async (req, res) => {
   try {

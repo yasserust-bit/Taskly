@@ -12,13 +12,19 @@
 const { AgentError, isAgentError, statusFor } = require('./errors');
 const { createRegistry, ToolRegistry, PERMISSIONS } = require('./tools/registry');
 const { buildReadOnlyTools } = require('./tools/read-tools');
+const { buildWriteTools } = require('./tools/write-tools');
 const { createPlanner, planFingerprint } = require('./planner');
 const { executePlan, STEP_STATUS, RUN_STATUS } = require('./executor');
 const { verifyStep } = require('./verifier');
 const { createApprovalService, createMemoryApprovalStore } = require('./approvals');
 const { createMemoryRunStore } = require('./runs/memory-run-store');
 const { createFirestoreRunStore } = require('./runs/firestore-run-store');
+const { createFirestoreApprovalStore } = require('./runs/firestore-approval-store');
 const { createAgentService } = require('./service');
+const { createVoiceSessionManager } = require('./voice');
+const { createIntegrationManager } = require('./integrations');
+const { createConversationStore } = require('./conversations');
+const { createMemoryStore } = require('./memory');
 
 // Required lazily so importing the agent (e.g. in tests) never initializes Firebase.
 const createFirestoreDataSource = () => require('./data/firestore-data-source').createFirestoreDataSource();
@@ -29,8 +35,14 @@ let _service = null;
 function createDefaultAgentService() {
   const ai = require('../ai');
   const dataSource = createFirestoreDataSource();
-  const registry = createRegistry(buildReadOnlyTools({ dataSource }), { writeExecutionEnabled: false });
+  const writeExecutionEnabled = process.env.AGENT_WRITE_TOOLS_ENABLED === 'true' && Boolean(process.env.AGENT_APPROVAL_SECRET && process.env.AGENT_APPROVAL_SECRET.trim().length >= 32);
+  const tools = [...buildReadOnlyTools({ dataSource }), ...buildWriteTools({ dataSource })];
+  const registry = createRegistry(tools, { writeExecutionEnabled });
   const runStore = createFirestoreRunStore(() => require('../firebase-admin').db);
+  const approvalStore = createFirestoreApprovalStore(() => require('../firebase-admin').db);
+  const approvals = (process.env.AGENT_APPROVAL_SECRET && process.env.AGENT_APPROVAL_SECRET.trim().length >= 32)
+    ? createApprovalService({ store: approvalStore, secret: process.env.AGENT_APPROVAL_SECRET, ttlMs: Number(process.env.AGENT_APPROVAL_TTL_MS) || 300000 })
+    : null;
 
   const llm = async ({ system, user }) => {
     const res = await ai.callLLM(system, [{ role: 'user', content: String(user) }], true);
@@ -46,7 +58,14 @@ function createDefaultAgentService() {
     maxSteps: Number(process.env.AGENT_MAX_STEPS) || 6
   });
 
-  return createAgentService({ registry, planner, runStore, dataSource });
+  const svc = createAgentService({ registry, planner, runStore, approvals, dataSource });
+  const getDb = () => require('../firebase-admin').db;
+  svc.voice = createVoiceSessionManager();
+  svc.integrations = createIntegrationManager();
+  svc.conversations = createConversationStore(getDb);
+  svc.memories = createMemoryStore(getDb);
+  svc.providerConfig = require('./provider-config');
+  return svc;
 }
 
 function getAgentService() {

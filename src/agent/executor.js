@@ -25,7 +25,8 @@ const STEP_STATUS = Object.freeze({
   TIMED_OUT: 'timed_out',
   SKIPPED: 'skipped',
   CANCELLED: 'cancelled',
-  REJECTED: 'rejected'
+  REJECTED: 'rejected',
+  PENDING_APPROVAL: 'pending_approval'
 });
 
 const RUN_STATUS = Object.freeze({
@@ -35,7 +36,8 @@ const RUN_STATUS = Object.freeze({
   COMPLETED_WITH_ERRORS: 'completed_with_errors',
   FAILED: 'failed',
   CANCELLED: 'cancelled',
-  REJECTED: 'rejected'
+  REJECTED: 'rejected',
+  AWAITING_APPROVAL: 'awaiting_approval'
 });
 
 /** Runs `fn` with a hard timeout and cooperative cancellation. */
@@ -93,12 +95,13 @@ function summarize(output) {
  *   signal?: AbortSignal, verify?: boolean, clock?: {now: () => number}, onStep?: Function
  * }} input
  */
-async function executePlan({ runId, uid, plan, registry, runStore, signal, verify = true, clock = Date, onStep }) {
+async function executePlan({ runId, uid, plan, registry, runStore, signal, verify = true, clock = Date, onStep, approvals = null, approvalTokens = null }) {
   if (!runId || !uid) throw new AgentError('AGENT_INTERNAL', 'execution requires runId and uid');
   const steps = plan.steps || [];
   const results = new Map();         // stepId -> recorded step
   const startedAtMs = clock.now();
   let cancelled = false;
+  let awaitingApproval = false;
 
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index];
@@ -153,9 +156,23 @@ async function executePlan({ runId, uid, plan, registry, runStore, signal, verif
     }
 
     // ── 3. Registry gate (defense in depth: the plan was validated already) ──
+    // Write steps require an explicit approval token. If none is supplied for
+    // this step, mark it pending_approval and stop the run (awaiting approval).
+    const toolPreview = registry.has(step.toolId) ? registry.get(step.toolId) : null;
+    if (toolPreview && toolPreview.scope === 'write' && registry.writeExecutionEnabled) {
+      const token = (approvalTokens && approvalTokens[step.stepId]) || null;
+      if (!token) {
+        await finalize({ status: STEP_STATUS.PENDING_APPROVAL, error: { code: 'AGENT_APPROVAL_REQUIRED', message: 'هذه الخطوة تتطلب موافقة صريحة قبل التنفيذ.' } });
+        awaitingApproval = true;
+        // stop processing remaining steps
+        index = steps.length;
+        continue;
+      }
+    }
+
     let checked;
     try {
-      checked = registry.validateCall({ toolId: step.toolId, args: step.arguments, allowWrite: false });
+      checked = registry.validateCall({ toolId: step.toolId, args: step.arguments, allowWrite: true });
     } catch (err) {
       const code = err instanceof AgentError ? err.code : 'AGENT_INVALID_ARGUMENTS';
       await finalize({ status: STEP_STATUS.REJECTED, error: { code, message: err.message, details: err.details || null } });
@@ -165,6 +182,20 @@ async function executePlan({ runId, uid, plan, registry, runStore, signal, verif
     record.startedAtMs = clock.now();
     record.status = STEP_STATUS.RUNNING;
     record.attempts = 1;
+
+    // Consume approval token for write steps (single-use, atomic).
+    if (checked.tool.scope === 'write' && approvals) {
+      const token = (approvalTokens && approvalTokens[step.stepId]) || null;
+      if (token) {
+        try {
+          await approvals.consumeApproval({ uid, token, runId, planHash: plan.planHash, step, tool: checked.tool });
+        } catch (err) {
+          const code = err instanceof AgentError ? err.code : 'AGENT_APPROVAL_INVALID';
+          await finalize({ status: STEP_STATUS.REJECTED, error: { code, message: err.message } });
+          continue;
+        }
+      }
+    }
 
     // ── 4. Execute with a hard timeout ──
     let output;
@@ -225,7 +256,8 @@ async function executePlan({ runId, uid, plan, registry, runStore, signal, verif
   const errorCount = failures;
 
   let status = RUN_STATUS.COMPLETED;
-  if (cancelled) status = RUN_STATUS.CANCELLED;
+  if (awaitingApproval) status = RUN_STATUS.AWAITING_APPROVAL;
+  else if (cancelled) status = RUN_STATUS.CANCELLED;
   else if (succeeded === 0) status = RUN_STATUS.FAILED;
   else if (failures > 0) status = RUN_STATUS.COMPLETED_WITH_ERRORS;
 
@@ -239,7 +271,8 @@ async function executePlan({ runId, uid, plan, registry, runStore, signal, verif
     succeededCount: succeeded,
     errorCount,
     verificationFailures,
-    cancelled
+    cancelled,
+    awaitingApproval
   };
 }
 
