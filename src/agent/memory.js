@@ -7,8 +7,13 @@ function createMemoryStore(getDb) {
   const db = () => { const h = getDb ? getDb() : null; if (!h) throw new AgentError('AGENT_INTERNAL', 'Firestore not initialized'); return h; };
   return {
     async list(uid, limit = 100) {
-      const snap = await db().collection(COLL).where('userId', '==', uid).orderBy('createdAtMs', 'desc').limit(Math.min(200, Math.max(1, limit))).get();
-      return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      // Single-field filter + in-memory ordering: no composite index to deploy.
+      const cap = Math.min(200, Math.max(1, limit));
+      const snap = await db().collection(COLL).where('userId', '==', uid).limit(200).get();
+      return snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
+        .slice(0, cap);
     },
     async create(uid, { type = 'preference', content, source = 'user' }) {
       if (!content || !String(content).trim()) throw new AgentError('AGENT_INVALID_REQUEST', 'محتوى الذاكرة مطلوب.');

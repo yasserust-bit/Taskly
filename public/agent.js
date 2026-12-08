@@ -12,14 +12,29 @@
     return fetch(path, { ...opts, headers });
   }
 
-  // Floating button
+  // Floating launcher + panel. Anchored bottom-right so it never sits under the
+  // sidebar (desktop) or the bottom nav bar (mobile); both were swallowing clicks.
+  if (!document.getElementById('ag-style')) {
+    const style = document.createElement('style');
+    style.id = 'ag-style';
+    style.textContent = `
+      #ag-fab{position:fixed;right:20px;bottom:20px;z-index:9998;padding:10px 14px;border-radius:99px;background:#0b0b0b;color:#fff;border:0;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.2);cursor:pointer}
+      #ag-panel{position:fixed;right:20px;bottom:70px;width:min(420px,92vw);max-height:70vh;background:#fff;border:1px solid #e4e4e1;border-radius:18px;box-shadow:0 30px 80px -20px rgba(0,0,0,.4);display:none;flex-direction:column;z-index:9999;overflow:hidden}
+      @media (max-width:720px){
+        #ag-fab{bottom:86px}
+        #ag-panel{bottom:136px;max-height:60vh}
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
   const btn = document.createElement('button');
+  btn.id = 'ag-fab';
   btn.textContent = '🤖 Agent';
-  btn.style.cssText = 'position:fixed;bottom:20px;left:20px;z-index:60;padding:10px 14px;border-radius:99px;background:#0b0b0b;color:#fff;border:0;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.2)';
   document.body.appendChild(btn);
 
   const panel = document.createElement('div');
-  panel.style.cssText = 'position:fixed;bottom:70px;left:20px;width:min(420px,92vw);max-height:70vh;background:#fff;border:1px solid #e4e4e1;border-radius:18px;box-shadow:0 30px 80px -20px rgba(0,0,0,.4);display:none;flex-direction:column;z-index:61;overflow:hidden';
+  panel.id = 'ag-panel';
   panel.innerHTML = `
     <div style="padding:12px 16px;border-bottom:1px solid #e4e4e1;font-weight:600;display:flex;justify-content:space-between;align-items:center">
       <span>Taskly Agent</span>
@@ -42,7 +57,7 @@
     msgs.scrollTop = msgs.scrollHeight;
   }
 
-  btn.addEventListener('click', () => { panel.style.display = panel.style.display === 'none' ? 'flex' : 'none'; });
+  btn.addEventListener('click', () => { panel.style.display = panel.style.display === 'flex' ? 'none' : 'flex'; });
   panel.querySelector('#ag-close').addEventListener('click', () => { panel.style.display = 'none'; });
 
   async function send() {
@@ -51,10 +66,16 @@
     if (!text) return;
     input.value = '';
     addMsg(text, 'user');
+    const pending = document.createElement('div');
+    pending.style.cssText = 'align-self:flex-start;background:#efefee;color:#555;padding:8px 12px;border-radius:12px;font-size:13px';
+    pending.textContent = '⏳ جاري التخطيط والتنفيذ…';
+    msgs.appendChild(pending);
+    msgs.scrollTop = msgs.scrollHeight;
     try {
       const res = await authedFetch('/api/agent/runs', { method: 'POST', body: JSON.stringify({ request: text }) });
       const data = await res.json();
-      if (!res.ok) { addMsg(data.error || 'خطأ', 'agent'); return; }
+      pending.remove();
+      if (!res.ok) { addMsg((data.error || 'حدث خطأ') + (data.code ? ' (' + data.code + ')' : ''), 'agent'); return; }
       const run = data.run;
       if (run.status === 'awaiting_approval') {
         addMsg('الخطة تتطلب موافقة: ' + (run.plan?.summary || ''), 'agent');
@@ -75,6 +96,8 @@
             }
           }
         }
+      } else if (run.status === 'rejected' || run.error) {
+        addMsg('تعذر تنفيذ الطلب: ' + ((run.error && run.error.message) || 'سبب غير معروف'), 'agent');
       } else {
         addMsg('الحالة: ' + run.status + '\\n' + (run.plan?.summary || ''), 'agent');
         for (const s of (run.steps || [])) {

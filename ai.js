@@ -73,7 +73,11 @@ function httpJson(url, options = {}, body = null) {
 async function callGemini(key, systemPrompt, messages, jsonMode) {
   // The API key travels in a header, never in the query string, so it cannot leak
   // through proxy/access logs, URLs in error messages, or referrer data.
-  const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+  // gemini-2.5-flash was retired from the Gemini Developer API (routing away since
+  // 2026-12-01). gemini-3.5-flash-lite is the current stable, low-latency model;
+  // set GEMINI_MODEL to override (e.g. gemini-3.8-flash when it is not overloaded).
+  const model = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   const contents = messages.map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: String(m.content || '') }]
@@ -537,6 +541,7 @@ module.exports = {
   getAiConfig,
   getAvailableProviders,
   httpJson,
+  callLLM,
   chat,
   generateTasks,
   summarizeAndExplain,

@@ -8,8 +8,14 @@ function createConversationStore(getDb) {
   const db = () => { const h = getDb ? getDb() : null; if (!h) throw new AgentError('AGENT_INTERNAL', 'Firestore not initialized'); return h; };
   return {
     async list(uid, limit = 50) {
-      const snap = await db().collection(COLL).where('userId', '==', uid).orderBy('updatedAtMs', 'desc').limit(Math.min(100, Math.max(1, limit))).get();
-      return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      // Filter on userId only (single-field index) and order in memory, so the
+      // endpoint works without a deployed composite index.
+      const cap = Math.min(100, Math.max(1, limit));
+      const snap = await db().collection(COLL).where('userId', '==', uid).limit(100).get();
+      return snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0))
+        .slice(0, cap);
     },
     async create(uid, { title = 'محادثة جديدة', metadata = {} } = {}) {
       const id = `${uid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;

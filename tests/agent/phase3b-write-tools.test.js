@@ -195,7 +195,8 @@ test('add_study_session records minutes for the authenticated user only', async 
   const before = (await dataSource.getFocusSessions(UID_B)).length;
   const { output, verification } = await runTool(registry, 'add_study_session', { minutes: 25, source: 'agent' });
 
-  assert.deepEqual(output, { ok: true });
+  assert.equal(output.ok, true);
+  assert.ok(output.id, 'the recorded session id is returned');
   assert.equal(verification.verified, true);
   assert.equal((await dataSource.getFocusSessions(UID_B)).length, before, 'must not write into another account');
   const session = dataSource.calls.writes.find(w => w.op === 'addManualSession');

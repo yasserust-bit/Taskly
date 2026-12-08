@@ -9,7 +9,9 @@
     "test": "node --test tests/agent/*.test.js",
     "test:agent": "node --test tests/agent/*.test.js",
     "test:agent:phase3a": "node --test tests/agent/approvals.test.js tests/agent/executor.test.js tests/agent/planner.test.js tests/agent/service.test.js tests/agent/tool-registry.test.js",
-    "test:agent:phase3b": "node --test tests/agent/phase3b-*.test.js"
+    "test:agent:phase3b": "node --test tests/agent/phase3b-*.test.js",
+    "test:emulator": "node scripts/run-emulator-tests.js",
+    "test:e2e:write-approval": "node scripts/e2e/write-approval-e2e.js"
   },
   "engines": {
     "node": ">=24.0.0"
@@ -21,5 +23,9 @@
     "firebase-admin": "^14.5.1",
     "helmet": "^8.3.0",
     "multer": "^2.5.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase-tools": "^15.38.1"
   }
 }

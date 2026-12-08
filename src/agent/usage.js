@@ -83,12 +83,14 @@ function createUsageStore(getDb, { clock = Date } = {}) {
       return { id: ref.id, ...row };
     },
     async list(uid, { limit = 200 } = {}) {
-      const snap = await db().collection(COLL)
-        .where('userId', '==', uid)
-        .orderBy('atMs', 'desc')
-        .limit(Math.min(500, Math.max(1, limit)))
-        .get();
-      return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      // Single-field filter only: no composite index to deploy, and the bound is
+      // small enough to order newest-first in memory.
+      const cap = Math.min(500, Math.max(1, limit));
+      const snap = await db().collection(COLL).where('userId', '==', uid).limit(500).get();
+      return snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.atMs || 0) - (a.atMs || 0))
+        .slice(0, cap);
     },
     async summary(uid, { sinceMs = 0 } = {}) {
       const rows = (await this.list(uid, { limit: 500 })).filter(r => r.atMs >= sinceMs);

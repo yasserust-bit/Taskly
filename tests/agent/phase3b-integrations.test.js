@@ -43,24 +43,43 @@ test('without credentials the manager reports not_configured and refuses calls',
   await assert.rejects(() => manager.connect(UID_A, 'gmail'), err => err.code === 'AGENT_PROVIDER_FAILURE');
 });
 
-test('connect returns the provider redirect URL and never claims connected', async () => {
-  const fetchImpl = mockFetch(url => {
-    if (url.includes('/connected_accounts')) {
-      return { id: 'ca_1', status: 'INITIALIZING', connectionData: { val: { redirectUrl: 'https://accounts.google.com/o/oauth2/auth?x=1' } } };
-    }
-    return {};
-  });
+test('connect uses the v3.1 link endpoint and never claims connected', async () => {
+  const fetchImpl = mockFetch(() => ({
+    connected_account_id: 'ca_1',
+    redirect_url: 'https://accounts.google.com/o/oauth2/auth?x=1',
+    link_token: 'link_1',
+    expires_at: '2026-12-08T12:10:00.000Z'
+  }));
   const manager = createIntegrationManager({ env: ENV, fetchImpl });
 
   const result = await manager.connect(UID_A, 'google_calendar', { callbackUrl: 'https://app.example/cb' });
   assert.equal(result.status, 'pending_oauth');
   assert.equal(result.connectedAccountId, 'ca_1');
+  assert.equal(result.linkToken, 'link_1');
   assert.match(result.redirectUrl, /accounts\.google\.com/);
 
+  // POST /connected_accounts is retired for managed OAuth; /link is current.
+  assert.match(fetchImpl.calls[0].url, /\/connected_accounts\/link$/);
+  assert.equal(fetchImpl.calls[0].init.method, 'POST');
+
   const posted = JSON.parse(fetchImpl.calls[0].init.body);
-  assert.equal(posted.connection.user_id, UID_A, 'connection is scoped to the authenticated uid');
-  assert.equal(posted.auth_config.id, 'auth-gcal');
+  assert.equal(posted.user_id, UID_A, 'connection is scoped to the authenticated uid');
+  assert.equal(posted.auth_config_id, 'auth-gcal');
+  assert.equal(posted.callback_url, 'https://app.example/cb');
   assert.equal(fetchImpl.calls[0].init.headers['x-api-key'], 'test-composio-key');
+});
+
+test('tool execution sends an explicit toolkit version', async () => {
+  const fetchImpl = mockFetch(() => ({ data: { ok: true } }));
+  const manager = createIntegrationManager({ env: ENV, fetchImpl });
+  await manager.executeTool(UID_A, 'GOOGLECALENDAR_FIND_EVENT', { query: 'x' }, { connectedAccountId: 'ca_1' });
+
+  const call = fetchImpl.calls[0];
+  assert.match(call.url, /\/tools\/execute\/GOOGLECALENDAR_FIND_EVENT$/);
+  const body = JSON.parse(call.init.body);
+  assert.equal(body.version, 'latest');
+  assert.equal(body.user_id, UID_A);
+  assert.equal(body.connected_account_id, 'ca_1');
 });
 
 test('connect fails cleanly when the auth config id is missing', async () => {
@@ -89,7 +108,7 @@ test('status maps provider states and filters other users', async () => {
 
 test('disconnect revokes upstream credentials for owned accounts only', async () => {
   const fetchImpl = mockFetch(url => {
-    if (url.includes('revoke_on_delete')) return { ok: true };
+    if (url.includes('revoke_on_delete')) return { success: true, revoke_job_id: 'r1' };
     return {
       items: [
         { id: 'ca_a', user_id: UID_A, toolkit: { slug: 'googlecalendar' }, status: 'ACTIVE' },

@@ -6,7 +6,7 @@
  * delegated to firestore.js; the agent never bypasses the existing data layer.
  */
 
-const store = require('../../firestore');
+const store = require('../../../firestore');
 
 function createFirestoreDataSource() {
   return {

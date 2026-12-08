@@ -110,12 +110,15 @@ function createFirestoreRunStore(getDb) {
     },
 
     async listRuns(uid, limit = 20) {
-      const snap = await db().collection(RUNS)
-        .where('userId', '==', uid)
-        .orderBy('createdAtMs', 'desc')
-        .limit(Math.min(50, Math.max(1, limit)))
-        .get();
-      return snap.docs.map(d => {
+      // Filter on userId only and sort in memory: this query must not depend on a
+      // composite index being deployed before the feature works.
+      const cap = Math.min(50, Math.max(1, limit));
+      const snap = await db().collection(RUNS).where('userId', '==', uid).limit(50).get();
+      return snap.docs
+        .slice()
+        .sort((a, b) => (b.data().createdAtMs || 0) - (a.data().createdAtMs || 0))
+        .slice(0, cap)
+        .map(d => {
         const data = d.data();
         return {
           runId: d.id,

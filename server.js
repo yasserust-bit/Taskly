@@ -914,7 +914,7 @@ app.post('/api/voice/session', requireAuth, rateLimitAi, async (req, res) => {
     // Record an honest, provider-independent usage row: no token/audio numbers are
     // invented; the provider does not report them to this endpoint.
     try {
-      const usageStore = agent.createUsageStore(() => require('./src/firebase-admin').db);
+      const usageStore = agent.createUsageStore(() => require('./firebase-admin').db);
       await usageStore.record(req.uid, {
         provider: status.voice.provider,
         model: status.gemini.model,
@@ -977,7 +977,7 @@ app.get('/api/agent/provider-status', requireAuth, (req, res) => {
 /* ── Usage and quotas ──────────────────────── */
 app.get('/api/agent/usage', requireAuth, async (req, res) => {
   try {
-    const usageStore = agent.createUsageStore(() => require('./src/firebase-admin').db);
+    const usageStore = agent.createUsageStore(() => require('./firebase-admin').db);
     const sinceMs = Number(req.query?.sinceMs) || 0;
     const summary = await usageStore.summary(req.uid, { sinceMs });
     const runs = await agent.getAgentService().listRuns({ uid: req.uid, limit: 50 });

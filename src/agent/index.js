@@ -20,6 +20,7 @@ const { createApprovalService, createMemoryApprovalStore } = require('./approval
 const { createMemoryRunStore } = require('./runs/memory-run-store');
 const { createFirestoreRunStore } = require('./runs/firestore-run-store');
 const { createFirestoreApprovalStore } = require('./runs/firestore-approval-store');
+// exported below for durable (emulator / real Firestore) approval tests
 const { createAgentService } = require('./service');
 const { createVoiceSessionManager } = require('./voice');
 const { createIntegrationManager } = require('./integrations');
@@ -35,13 +36,13 @@ let _service = null;
 
 /** Production wiring: Firestore data layer + ai.callLLM as the planner provider. */
 function createDefaultAgentService() {
-  const ai = require('../ai');
+  const ai = require('../../ai');
   const dataSource = createFirestoreDataSource();
   const writeExecutionEnabled = process.env.AGENT_WRITE_TOOLS_ENABLED === 'true' && Boolean(process.env.AGENT_APPROVAL_SECRET && process.env.AGENT_APPROVAL_SECRET.trim().length >= 32);
   const tools = [...buildReadOnlyTools({ dataSource }), ...buildWriteTools({ dataSource })];
   const registry = createRegistry(tools, { writeExecutionEnabled });
-  const runStore = createFirestoreRunStore(() => require('../firebase-admin').db);
-  const approvalStore = createFirestoreApprovalStore(() => require('../firebase-admin').db);
+  const runStore = createFirestoreRunStore(() => require('../../firebase-admin').db);
+  const approvalStore = createFirestoreApprovalStore(() => require('../../firebase-admin').db);
   const approvals = (process.env.AGENT_APPROVAL_SECRET && process.env.AGENT_APPROVAL_SECRET.trim().length >= 32)
     ? createApprovalService({ store: approvalStore, secret: process.env.AGENT_APPROVAL_SECRET, ttlMs: Number(process.env.AGENT_APPROVAL_TTL_MS) || 300000 })
     : null;
@@ -61,7 +62,7 @@ function createDefaultAgentService() {
   });
 
   const svc = createAgentService({ registry, planner, runStore, approvals, dataSource });
-  const getDb = () => require('../firebase-admin').db;
+  const getDb = () => require('../../firebase-admin').db;
   svc.voice = createVoiceSessionManager();
   svc.integrations = createIntegrationManager();
   svc.conversations = createConversationStore(getDb);
@@ -84,6 +85,7 @@ module.exports = {
   createMemoryApprovalStore,
   createMemoryRunStore,
   createFirestoreRunStore,
+  createFirestoreApprovalStore,
   createFirestoreDataSource,
   createConversationStore,
   createMemoryStore,

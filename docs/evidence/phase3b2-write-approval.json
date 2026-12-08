@@ -1,0 +1,192 @@
+{
+  "generatedAt": "2026-12-08T15:09:39.438Z",
+  "branch": "feature/taskly-full-agent",
+  "commit": "55b637e",
+  "target": "real firestore (no emulator)",
+  "project": "taskly-b0714",
+  "isolatedUids": [
+    "e2e3b2_1796742473261_a50bff_a",
+    "e2e3b2_1796742473261_a50bff_b"
+  ],
+  "summary": {
+    "total": 14,
+    "passed": 14,
+    "failed": 0
+  },
+  "cases": [
+    {
+      "name": "create_task",
+      "status": "pass",
+      "ms": 13699,
+      "evidence": {
+        "runId": "run_a9cd06d1-7ce8-4471-9c41-dd599fb60692",
+        "approvalId": "00825981-6665-4b83-b91e-9e83b92dfb06",
+        "output": {
+          "id": "752e6056-ebfb-4be0-8e80-014b6afa5eb7",
+          "title": "مهمة E2E جديدة"
+        },
+        "docPath": "tasks/752e6056-ebfb-4be0-8e80-014b6afa5eb7",
+        "stored": {
+          "userId": "e2e3b2_1796742473261_a50bff_a",
+          "title": "مهمة E2E جديدة",
+          "due": "2026-12-20"
+        }
+      }
+    },
+    {
+      "name": "update_task",
+      "status": "pass",
+      "ms": 10032,
+      "evidence": {
+        "runId": "run_d205d4a4-4e7e-41d9-b59e-5b2cfc7e4578",
+        "approvalId": "9aa97152-2060-4be4-9f42-7f7660b10ee2",
+        "output": {
+          "id": "d555336d-0d72-4869-8a2b-c3c1ed697c33"
+        },
+        "docPath": "tasks/d555336d-0d72-4869-8a2b-c3c1ed697c33",
+        "stored": "مهمة E2E بعد التحديث"
+      }
+    },
+    {
+      "name": "complete_task",
+      "status": "pass",
+      "ms": 8981,
+      "evidence": {
+        "runId": "run_3e40ad23-3150-41be-986d-ad821252bdce",
+        "approvalId": "9b2f9a72-a335-49b3-b2e5-e9c484278b73",
+        "output": {
+          "id": "d555336d-0d72-4869-8a2b-c3c1ed697c33",
+          "done": true
+        },
+        "docPath": "tasks/d555336d-0d72-4869-8a2b-c3c1ed697c33",
+        "stored": {
+          "done": true
+        }
+      }
+    },
+    {
+      "name": "create_goal",
+      "status": "pass",
+      "ms": 7072,
+      "evidence": {
+        "runId": "run_19750f52-a107-468e-8862-50d0f42bbabd",
+        "approvalId": "3a72f0fb-464f-420d-b3a8-2942fb8b8bc4",
+        "output": {
+          "id": "d4951473-7d28-4ef4-b657-915cf5008943"
+        },
+        "docPath": "dailyGoals/d4951473-7d28-4ef4-b657-915cf5008943",
+        "stored": "هدف E2E"
+      }
+    },
+    {
+      "name": "create_calendar_event",
+      "status": "pass",
+      "ms": 7211,
+      "evidence": {
+        "runId": "run_288aba02-472a-4268-bb9f-13a759b0500e",
+        "approvalId": "3c22776d-5d88-40a6-9f9e-97e503d09a8d",
+        "output": {
+          "id": "9e50bd84-53d6-4bb7-b7cc-008bd8fa626f"
+        },
+        "docPath": "events/9e50bd84-53d6-4bb7-b7cc-008bd8fa626f",
+        "stored": "حدث E2E جديد"
+      }
+    },
+    {
+      "name": "delete_calendar_event",
+      "status": "pass",
+      "ms": 7288,
+      "evidence": {
+        "runId": "run_18427406-473f-47d0-95b2-7681d1ab0d1c",
+        "approvalId": "d120a874-f510-4033-89d4-85466211eb75",
+        "output": {
+          "id": "c63f9378-a1a9-47e6-9fee-9e3e8137d842",
+          "deleted": true
+        },
+        "docPath": "events/c63f9378-a1a9-47e6-9fee-9e3e8137d842",
+        "stored": "deleted"
+      }
+    },
+    {
+      "name": "delete_task",
+      "status": "pass",
+      "ms": 7259,
+      "evidence": {
+        "runId": "run_3cc1f7a8-abb8-4de6-b95c-d3cf0cd5567b",
+        "approvalId": "7b99d530-ab2c-4d95-a0a6-01929a52d77a",
+        "output": {
+          "id": "93765563-2cc9-4f79-a99d-9bbbb79e0d3b",
+          "deleted": true
+        },
+        "docPath": "tasks/93765563-2cc9-4f79-a99d-9bbbb79e0d3b",
+        "stored": "deleted"
+      }
+    },
+    {
+      "name": "add_study_session",
+      "status": "pass",
+      "ms": 7406,
+      "evidence": {
+        "runId": "run_f76c8c23-a20f-424a-ae48-40643ea5ca85",
+        "approvalId": "101a1355-da7d-4b78-8b53-089b6bf0ab8f",
+        "output": {
+          "ok": true,
+          "id": "5cedf827-d9c9-4b2a-8fb9-124479acaae3"
+        },
+        "docPath": "focusSessions/5cedf827-d9c9-4b2a-8fb9-124479acaae3",
+        "stored": 25
+      }
+    },
+    {
+      "name": "rejection_does_not_write",
+      "status": "pass",
+      "ms": 6403,
+      "evidence": {
+        "approvalId": "f2abb319-1270-47a7-9a35-ab0ad9bf72db"
+      }
+    },
+    {
+      "name": "expired_approval_is_refused",
+      "status": "pass",
+      "ms": 4281,
+      "evidence": {
+        "approvalId": "fffd415c-8b64-40d1-a567-25f80673fba8"
+      }
+    },
+    {
+      "name": "replay_is_refused",
+      "status": "pass",
+      "ms": 7236,
+      "evidence": {
+        "approvalId": "bd727fe4-e6f3-4114-823d-0c7b6dcd489b",
+        "documents": 1
+      }
+    },
+    {
+      "name": "tampered_plan_is_refused",
+      "status": "pass",
+      "ms": 5047,
+      "evidence": {
+        "approvalId": "17e858b9-39fb-4400-babf-fff4d2b6083e"
+      }
+    },
+    {
+      "name": "cross_user_access_is_refused",
+      "status": "pass",
+      "ms": 4662,
+      "evidence": {
+        "runId": "run_12420a5a-0f17-4221-8880-721ba7f79ca2",
+        "approvalId": "9ab6b5ee-4439-445d-9b3b-1c75b7a60d2f"
+      }
+    },
+    {
+      "name": "failed_verification_is_not_success",
+      "status": "pass",
+      "ms": 6642,
+      "evidence": {
+        "stepStatus": "verification_failed",
+        "runStatus": "completed_with_errors"
+      }
+    }
+  ]
+}

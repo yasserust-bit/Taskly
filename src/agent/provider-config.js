@@ -2,7 +2,7 @@
 
 function getProviderStatus() {
   return {
-    gemini: { configured: Boolean((process.env.GEMINI_API_KEY || '').trim()), model: process.env.GEMINI_LIVE_MODEL || 'gemini-2.0-flash-live-001' },
+    gemini: { configured: Boolean((process.env.GEMINI_API_KEY || '').trim()), model: process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live' },
     openai: { configured: Boolean((process.env.OPENAI_API_KEY || '').trim()) },
     anthropic: { configured: Boolean((process.env.ANTHROPIC_API_KEY || '').trim()) },
     azureSpeech: { configured: Boolean((process.env.AZURE_SPEECH_KEY || '').trim() && (process.env.AZURE_SPEECH_REGION || '').trim()), locale: process.env.AZURE_STT_LOCALE || 'ar-EG', voice: process.env.AZURE_TTS_VOICE || 'ar-EG-ShakirNeural' },

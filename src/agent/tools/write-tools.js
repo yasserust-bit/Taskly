@@ -233,13 +233,27 @@ function buildWriteTools({ dataSource, clock = Date }) {
           source: { type: 'string', maxLength: 40 }
         }
       },
-      outputSchema: { type: 'object', additionalProperties: false, required: ['ok'], properties: { ok: { type: 'boolean' } } },
+      outputSchema: {
+        type: 'object', additionalProperties: false, required: ['ok', 'id'],
+        properties: { ok: { type: 'boolean' }, id: { type: ['string', 'null'], maxLength: 64 } }
+      },
       async handler(args, ctx) {
-        await dataSource.addManualSession(ctx.uid, { minutes: args.minutes, subjectId: args.subjectId, taskId: args.taskId, source: args.source || 'agent' });
-        return { ok: true };
+        const doc = await dataSource.addManualSession(ctx.uid, { minutes: args.minutes, subjectId: args.subjectId, taskId: args.taskId, source: args.source || 'agent' });
+        return { ok: true, id: doc && doc.id ? String(doc.id) : null };
       },
       async verify(args, output, ctx) {
-        return { verified: true, checks: [{ name: 'session_recorded', ok: true }] };
+        // Re-read the backend: a session only counts as recorded when the stored
+        // document exists for this uid and carries the requested minutes.
+        const sessions = await dataSource.getFocusSessions(ctx.uid);
+        const found = output.id ? sessions.find(s => s.id === output.id) : null;
+        const minutesOk = Boolean(found) && Number(found.minutes) === Number(args.minutes);
+        return {
+          verified: minutesOk,
+          checks: [
+            { name: 'session_exists_after_write', ok: Boolean(found) },
+            { name: 'session_minutes_match', ok: minutesOk }
+          ]
+        };
       }
     }
   ];

@@ -751,6 +751,7 @@ async function addManualSession(userId, { subjectId, date, minutes }) {
     ts: Date.now(),
     createdAt: serverTs()
   });
+  return { id, userId, subjectId: subjectId || null, date: date || today(), minutes: safeMin, source: 'manual' };
 }
 
 async function deleteSession(userId, sessionId) {

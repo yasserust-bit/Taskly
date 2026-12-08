@@ -182,6 +182,16 @@ function createAgentService({ registry, planner, runStore, approvals = null, clo
       const tool = registry.get(step.toolId);
       if (tool.scope !== 'write') throw new AgentError('AGENT_INVALID_REQUEST', 'الخطوة ليست كتابية.');
 
+      // A rejected or already-finished step can never be (re)executed, even with a
+      // valid, unexpired token that was minted before the rejection.
+      const existing = (run.steps || []).find(s => s.stepId === stepId);
+      if (existing && existing.status === 'rejected') {
+        throw new AgentError('AGENT_APPROVAL_INVALID', 'تم رفض هذه الخطوة، ولا يمكن تنفيذها بعد الرفض.');
+      }
+      if (existing && existing.status === 'succeeded') {
+        throw new AgentError('AGENT_APPROVAL_USED', 'تم تنفيذ هذه الخطوة بالفعل.');
+      }
+
       // validate args
       const checked = registry.validateCall({ toolId: step.toolId, args: step.arguments, allowWrite: true });
 

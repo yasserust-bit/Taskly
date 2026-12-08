@@ -156,7 +156,15 @@ function createIntegrationManager({ fetchImpl, env = process.env, clock = Date }
       return { provider, connected: false, status: connections[0]?.status || 'disconnected' };
     },
 
-    /** Begin OAuth: returns the provider redirect URL (never marks connected). */
+    /**
+     * Begin OAuth: returns the provider redirect URL (never marks connected).
+     *
+     * `POST /connected_accounts` was retired for Composio-managed OAuth (OAuth1,
+     * OAuth2, DCR_OAUTH) — it returns 400 from the 2026-07-03 cutover. The current
+     * supported initiation endpoint is `POST /connected_accounts/link`, whose 201
+     * response carries `redirect_url`, `connected_account_id`, `link_token` and
+     * `expires_at`. See docs.composio.dev connected-accounts reference.
+     */
     async connect(uid, provider, { callbackUrl } = {}) {
       toolkitFor(provider);
       const authConfigId = String(env[AUTH_CONFIG_ENV[provider]] || '').trim();
@@ -165,20 +173,21 @@ function createIntegrationManager({ fetchImpl, env = process.env, clock = Date }
           `يلزم ${AUTH_CONFIG_ENV[provider]} (معرّف إعداد المصادقة من لوحة Composio) لبدء الاتصال.`);
       }
       const payload = {
-        auth_config: { id: authConfigId },
-        connection: {
-          user_id: uid,
-          ...(callbackUrl ? { callback_url: callbackUrl } : {}),
-          state: { authScheme: 'OAUTH2', val: { status: 'INITIALIZING' } }
-        }
+        auth_config_id: authConfigId,
+        user_id: uid,
+        ...(callbackUrl ? { callback_url: callbackUrl } : {})
       };
-      const data = await request('POST', '/connected_accounts', { body: payload });
-      const redirectUrl = data?.connectionData?.val?.redirectUrl || data?.redirect_url || null;
-      const connectedAccountId = data?.id || data?.nanoid || null;
+      const data = await request('POST', '/connected_accounts/link', { body: payload });
+      // Older/alternate shapes are still read defensively, but the documented
+      // v3.1 link response is the primary source.
+      const redirectUrl = data?.redirect_url || data?.connectionData?.val?.redirectUrl || null;
+      const connectedAccountId = data?.connected_account_id || data?.id || data?.nanoid || null;
       return {
         provider,
         status: 'pending_oauth',
         connectedAccountId,
+        linkToken: data?.link_token || null,
+        expiresAt: data?.expires_at || null,
         redirectUrl,
         createdAtMs: clock.now()
       };
@@ -206,10 +215,13 @@ function createIntegrationManager({ fetchImpl, env = process.env, clock = Date }
       if (!/^[A-Z][A-Z0-9_]{2,80}$/.test(String(toolSlug))) {
         throw new AgentError('AGENT_INVALID_REQUEST', 'اسم أداة Composio غير صالح.');
       }
+      // v3.1 tool execution resolves a toolkit version explicitly; "latest"
+      // avoids pinning to a definition that silently changes shape.
       const data = await request('POST', `/tools/execute/${encodeURIComponent(toolSlug)}`, {
         body: {
           user_id: uid,
           connected_account_id: connectedAccountId || undefined,
+          version: 'latest',
           arguments: args && typeof args === 'object' ? args : {}
         }
       });
