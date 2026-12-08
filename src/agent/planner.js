@@ -46,7 +46,9 @@ function systemPrompt(registry, maxSteps) {
     '4. arguments يجب أن تطابق مخطط الأداة تمامًا. لا تضف حقولًا غير معروفة.',
     '5. ممنوع تمرير uid أو userId أو email أو أي هوية — السيرفر يحدد المستخدم.',
     '6. dependencies تحتوي فقط على stepId سابقة. الخطوة بلا اعتماديات تكون [].',
-    '7. كل الخطوات قراءة فقط. لا تخطط لأي تعديل أو حذف.',
+    ...(registry.writeExecutionEnabled
+      ? ['7. يمكنك تخطيط خطوات كتابة حين يطلبها المستخدم صراحةً؛ كل خطوة كتابة تتطلب موافقة بشرية قبل التنفيذ.']
+      : ['7. كل الخطوات قراءة فقط. لا تخطط لأي تعديل أو حذف.']),
     '8. إذا لم تكفِ الأدوات المتاحة، أعد {"summary":"...","steps":[]} مع توضيح السبب في summary.',
     '',
     'الأدوات المتاحة:',
@@ -119,7 +121,7 @@ function validatePlan(rawPlan, registry, maxSteps) {
 
     const args = raw.arguments === undefined ? {} : raw.arguments;
     // validateCall enforces: no identity fields, schema match, read-only gate.
-    registry.validateCall({ toolId, args, allowWrite: false });
+    registry.validateCall({ toolId, args, allowWrite: registry.writeExecutionEnabled });
 
     const explanation = typeof raw.explanation === 'string' ? raw.explanation.trim().slice(0, 500) : '';
     if (!explanation) throw new AgentError('AGENT_PLAN_INVALID', `${where}.explanation مطلوب.`);

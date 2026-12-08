@@ -46,6 +46,7 @@ function baseDataset(prefix) {
     schedules: [
       { id: `${prefix}-sched-1`, title: 'جدول', explanation: '', createdAtMs: 10, schedule: [{ date: today, time: '16:00', endTime: '17:00', subjectId: `${prefix}-sub-math`, subjectName: 'تفاضل وتكامل' }] }
     ],
+    goals: [],
     users: {
       [UID_A]: { coins: 120, xp: 120, level: 2, studyMinutes: 405, completedTasks: 1 },
       [UID_B]: { coins: 5, xp: 5, level: 1, studyMinutes: 45, completedTasks: 0 }
@@ -53,16 +54,29 @@ function baseDataset(prefix) {
   };
 }
 
+let writeSeq = 0;
+
 /**
  * In-memory data source keyed by uid. `hooks.onGetTasks` lets a test mutate the
  * backend between a tool call and its verification read.
  */
 function createFixtureDataSource({ datasets = null, hooks = {} } = {}) {
   const byUid = datasets || { [UID_A]: baseDataset('a'), [UID_B]: baseDataset('b') };
-  const calls = { getTasks: 0 };
+  const calls = { getTasks: 0, writes: [] };
+
+  function bucket(uid) {
+    if (!byUid[uid]) {
+      byUid[uid] = { subjects: [], tasks: [], exams: [], events: [], sessions: [], schedules: [], goals: [], users: {} };
+    }
+    const b = byUid[uid];
+    if (!Array.isArray(b.goals)) b.goals = [];
+    return b;
+  }
+  function nextId(prefix) { writeSeq++; return `${prefix}-w${writeSeq}`; }
 
   return {
     calls,
+    _state: byUid,
     async getTasks(uid) {
       calls.getTasks++;
       if (typeof hooks.onGetTasks === 'function') {
@@ -76,7 +90,81 @@ function createFixtureDataSource({ datasets = null, hooks = {} } = {}) {
     async getEvents(uid) { return (byUid[uid]?.events || []).map(e => ({ ...e })); },
     async getFocusSessions(uid) { return (byUid[uid]?.sessions || []).map(s => ({ ...s })); },
     async getSchedules(uid) { return (byUid[uid]?.schedules || []).map(s => ({ ...s })); },
-    async getUserSummary(uid) { return { ...(byUid[uid]?.users?.[uid] || {}) }; }
+    async getUserSummary(uid) { return { ...(byUid[uid]?.users?.[uid] || {}) }; },
+    async getDailyGoalsMap(uid) {
+      const map = {};
+      for (const goal of (byUid[uid]?.goals || [])) {
+        if (!map[goal.date]) map[goal.date] = [];
+        map[goal.date].push({ ...goal });
+      }
+      return map;
+    },
+
+    // ── writes (UID-scoped) ──
+    async createTask(uid, data) {
+      const b = bucket(uid);
+      const doc = { id: nextId(`${uid}-task`), title: data.title, subjectId: data.subjectId ?? null, due: data.due ?? null, importance: data.importance ?? 1, est: data.est ?? 30, notes: data.notes ?? '', done: false, doneAt: null };
+      b.tasks.push(doc);
+      calls.writes.push({ op: 'createTask', uid, id: doc.id });
+      return { ...doc };
+    },
+    async updateTask(uid, id, data) {
+      const b = bucket(uid);
+      const t = b.tasks.find(x => x.id === id);
+      if (!t) throw new Error('NOT_FOUND');
+      Object.assign(t, data);
+      calls.writes.push({ op: 'updateTask', uid, id });
+      return { ...t };
+    },
+    async toggleTask(uid, id) {
+      const b = bucket(uid);
+      const t = b.tasks.find(x => x.id === id);
+      if (!t) throw new Error('NOT_FOUND');
+      t.done = !t.done;
+      t.doneAt = t.done ? '2026-12-04' : null;
+      calls.writes.push({ op: 'toggleTask', uid, id });
+      return { ...t };
+    },
+    async deleteTask(uid, id) {
+      const b = bucket(uid);
+      b.tasks = b.tasks.filter(x => x.id !== id);
+      calls.writes.push({ op: 'deleteTask', uid, id });
+    },
+    async createDailyGoal(uid, date, text) {
+      const b = bucket(uid);
+      const doc = { id: nextId(`${uid}-goal`), date: date || '2026-12-04', text: String(text), done: false };
+      b.goals.push(doc);
+      calls.writes.push({ op: 'createDailyGoal', uid, id: doc.id });
+      return { ...doc };
+    },
+    async toggleDailyGoal() { return { ok: true }; },
+    async deleteDailyGoal() { return { ok: true }; },
+    async createEvent(uid, data) {
+      const b = bucket(uid);
+      const doc = { id: nextId(`${uid}-event`), title: data.title, date: data.date, time: data.time ?? null, end: data.end ?? null, type: data.type ?? 'lecture', subjectId: data.subjectId ?? null };
+      b.events.push(doc);
+      calls.writes.push({ op: 'createEvent', uid, id: doc.id });
+      return { ...doc };
+    },
+    async updateEvent(uid, id, data) {
+      const b = bucket(uid);
+      const e = b.events.find(x => x.id === id);
+      if (!e) throw new Error('NOT_FOUND');
+      Object.assign(e, data);
+      return { ...e };
+    },
+    async deleteEvent(uid, id) {
+      const b = bucket(uid);
+      b.events = b.events.filter(x => x.id !== id);
+      calls.writes.push({ op: 'deleteEvent', uid, id });
+    },
+    async addManualSession(uid, data) {
+      const b = bucket(uid);
+      const doc = { id: nextId(`${uid}-sess`), minutes: data.minutes, subjectId: data.subjectId ?? null, taskId: data.taskId ?? null, source: data.source || 'agent', date: '2026-12-04' };
+      b.sessions.push(doc);
+      calls.writes.push({ op: 'addManualSession', uid, id: doc.id });
+      return { ...doc };
+    }
   };
 }
 

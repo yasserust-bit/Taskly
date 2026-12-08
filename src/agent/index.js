@@ -25,6 +25,8 @@ const { createVoiceSessionManager } = require('./voice');
 const { createIntegrationManager } = require('./integrations');
 const { createConversationStore } = require('./conversations');
 const { createMemoryStore } = require('./memory');
+const { createUsageStore, evaluateQuota, limitsFromEnv, normalizeUsage } = require('./usage');
+const { buildContext, selectRelevantMemories, isSensitiveContent } = require('./context');
 
 // Required lazily so importing the agent (e.g. in tests) never initializes Firebase.
 const createFirestoreDataSource = () => require('./data/firestore-data-source').createFirestoreDataSource();
@@ -83,7 +85,18 @@ module.exports = {
   createMemoryRunStore,
   createFirestoreRunStore,
   createFirestoreDataSource,
+  createConversationStore,
+  createMemoryStore,
+  createUsageStore,
+  createIntegrationManager,
+  evaluateQuota,
+  limitsFromEnv,
+  normalizeUsage,
+  buildContext,
+  selectRelevantMemories,
+  isSensitiveContent,
   buildReadOnlyTools,
+  buildWriteTools,
   executePlan,
   verifyStep,
   planFingerprint,

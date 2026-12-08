@@ -75,6 +75,10 @@ function buildWriteTools({ dataSource, clock = Date }) {
         properties: { id: { type: 'string', maxLength: 64 } }
       },
       async handler(args, ctx) {
+        const existing = await dataSource.getTasks(ctx.uid);
+        if (!existing.some(t => t.id === args.taskId)) {
+          throw new AgentError('AGENT_NOT_FOUND', 'المهمة غير موجودة.');
+        }
         const data = {};
         if (args.title !== undefined) data.title = args.title;
         if (args.due !== undefined) data.due = args.due;
@@ -131,6 +135,10 @@ function buildWriteTools({ dataSource, clock = Date }) {
         properties: { id: { type: 'string', maxLength: 64 }, deleted: { type: 'boolean' } }
       },
       async handler(args, ctx) {
+        const existing = await dataSource.getTasks(ctx.uid);
+        if (!existing.some(t => t.id === args.taskId)) {
+          throw new AgentError('AGENT_NOT_FOUND', 'المهمة غير موجودة.');
+        }
         await dataSource.deleteTask(ctx.uid, args.taskId);
         return { id: args.taskId, deleted: true };
       },
@@ -199,6 +207,10 @@ function buildWriteTools({ dataSource, clock = Date }) {
       },
       outputSchema: { type: 'object', additionalProperties: false, required: ['id', 'deleted'], properties: { id: { type: 'string', maxLength: 64 }, deleted: { type: 'boolean' } } },
       async handler(args, ctx) {
+        const existing = await dataSource.getEvents(ctx.uid);
+        if (!existing.some(e => e.id === args.eventId)) {
+          throw new AgentError('AGENT_NOT_FOUND', 'الحدث غير موجود.');
+        }
         await dataSource.deleteEvent(ctx.uid, args.eventId);
         return { id: args.eventId, deleted: true };
       },

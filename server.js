@@ -903,8 +903,27 @@ app.delete('/api/agent/memories/:id', requireAuth, async (req, res) => {
 app.post('/api/voice/session', requireAuth, rateLimitAi, async (req, res) => {
   try {
     const provider = String(req.body?.provider || 'auto');
-    const session = agent.getAgentService().voice.create({ uid: req.uid, provider, mode: req.body?.mode || 'audio' });
+    const voice = agent.getAgentService().voice;
+    const maxConcurrent = Number(process.env.VOICE_MAX_CONCURRENT_SESSIONS) || 2;
+    const active = voice.listForUser(req.uid).filter(s => s.status !== 'expired' && s.status !== 'closed').length;
+    if (active >= maxConcurrent) {
+      return res.status(429).json({ error: 'تجاوزت عدد جلسات الصوت المتزامنة المسموح.', code: 'AGENT_QUOTA_EXCEEDED' });
+    }
+    const session = voice.create({ uid: req.uid, provider, mode: req.body?.mode || 'audio' });
     const status = agent.getAgentService().providerConfig.getProviderStatus();
+    // Record an honest, provider-independent usage row: no token/audio numbers are
+    // invented; the provider does not report them to this endpoint.
+    try {
+      const usageStore = agent.createUsageStore(() => require('./src/firebase-admin').db);
+      await usageStore.record(req.uid, {
+        provider: status.voice.provider,
+        model: status.gemini.model,
+        conversationId: null,
+        runId: null,
+        usageSource: 'unavailable',
+        status: 'session_created'
+      });
+    } catch (_) { /* usage accounting must never block a session */ }
     res.status(201).json({ session, providerStatus: status });
   } catch (err) { respondAgentError(res, err); }
 });
@@ -931,7 +950,9 @@ app.get('/api/integrations', requireAuth, async (req, res) => {
 });
 app.post('/api/integrations/:provider/connect', requireAuth, async (req, res) => {
   try {
-    const r = await agent.getAgentService().integrations.connect(req.uid, req.params.provider);
+    const origin = (process.env.APP_ORIGIN || '').trim().replace(/\/$/, '');
+    const callbackUrl = origin ? `${origin}/integrations/callback` : undefined;
+    const r = await agent.getAgentService().integrations.connect(req.uid, req.params.provider, { callbackUrl });
     res.json(r);
   } catch (err) { respondAgentError(res, err); }
 });
@@ -951,6 +972,21 @@ app.post('/api/integrations/:provider/disconnect', requireAuth, async (req, res)
 /* ── Provider Config ───────────────────────── */
 app.get('/api/agent/provider-status', requireAuth, (req, res) => {
   res.json(agent.getAgentService().providerConfig.getProviderStatus());
+});
+
+/* ── Usage and quotas ──────────────────────── */
+app.get('/api/agent/usage', requireAuth, async (req, res) => {
+  try {
+    const usageStore = agent.createUsageStore(() => require('./src/firebase-admin').db);
+    const sinceMs = Number(req.query?.sinceMs) || 0;
+    const summary = await usageStore.summary(req.uid, { sinceMs });
+    const runs = await agent.getAgentService().listRuns({ uid: req.uid, limit: 50 });
+    const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+    const runsToday = runs.filter(r => Number(r.createdAtMs) >= dayStart.getTime()).length;
+    const quota = agent.evaluateQuota({ summary, limits: agent.limitsFromEnv(), runsToday });
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ summary, quota });
+  } catch (err) { respondAgentError(res, err); }
 });
 
 /* ── Voice AI Ephemeral Token ────────────────── */

@@ -48,4 +48,4 @@ function createFirestoreDataSource() {
   };
 }
 
-module.exports = { createFirestoreDataSource };\n"}
+module.exports = { createFirestoreDataSource };

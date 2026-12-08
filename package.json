@@ -7,7 +7,9 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test tests/agent/*.test.js",
-    "test:agent": "node --test tests/agent/*.test.js"
+    "test:agent": "node --test tests/agent/*.test.js",
+    "test:agent:phase3a": "node --test tests/agent/approvals.test.js tests/agent/executor.test.js tests/agent/planner.test.js tests/agent/service.test.js tests/agent/tool-registry.test.js",
+    "test:agent:phase3b": "node --test tests/agent/phase3b-*.test.js"
   },
   "engines": {
     "node": ">=24.0.0"
