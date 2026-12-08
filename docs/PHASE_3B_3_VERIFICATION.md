@@ -3,7 +3,7 @@
 Branch: `feature/taskly-full-agent`
 Commit at phase start: `c99f0ff`
 Date: 2026-12-08
-Host: Windows 10 (Git Bash) · Node v24.22.3 · npm 12.2.3 · firebase-tools 15.38.1 (dev dependency) · **no JDK**, **no Docker**, **no Playwright**
+Host: Windows 10 (Git Bash) · Node v24.22.3 · npm 12.2.3 · firebase-tools 15.38.1 (dev dependency) · **Microsoft OpenJDK 21.0.13.1** (installed for this phase) · no Docker · no Playwright
 
 This document separates evidence kinds and never mixes them:
 
@@ -59,24 +59,41 @@ Also added: `scripts/verify-cleanup.js` (read-only leftover check) and `scripts/
 | Unit (`npm test`) | 104 | 104 | 0 | 0 | Mocked, in-process |
 | Phase 3A (`npm run test:agent:phase3a`) | 35 | 35 | 0 | 0 | Mocked |
 | Phase 3B (`npm run test:agent:phase3b`) | 63 | 63 | 0 | 0 | Mocked |
-| Firestore Emulator (`npm run test:emulator`) | 0 | 0 | 0 | **12** | **BLOCKED — no Java** |
+| Firestore Emulator (`npm run test:emulator`) | 14 | 14 | 0 | 0 | Real Firebase Firestore emulator, JDK 21 |
 | Real Firestore E2E (`npm run test:e2e:write-approval`) | 14 | 14 | 0 | 0 | Live Firestore, throwaway uids |
 | Browser E2E | 1 login + 1 reload + 12 API flows from the page session + 3 real agent runs | see §5 | 0 | launcher click, panel chat, approval dialog | Real Chromium |
 | Composio Live | 0 | 0 | 0 | **9 contract tests only** | **BLOCKED — no API key / auth config** |
 
 Nothing in the "executed" column is inferred. All suites were run at the final commit state; the command and its exit status were inspected each time.
 
-### 3.1 Emulator blocker (exact, reproduced)
+### 3.1 Emulator execution (real, this phase)
+
+The suite was blocked earlier in the phase because `java` was absent. With the owner's explicit approval it was unblocked and executed:
 
 ```
-$ java -version
-bash: java: command not found
-$ JAVA_HOME           → unset
-Program Files\Java, Program Files\Eclipse Adoptium, ~/.sdkman → do not exist
-$ docker --version    → command not found
+winget install --id Microsoft.OpenJDK.21 -e    # Microsoft Build of OpenJDK 21.0.13.103
+java -version                                  # openjdk 21.0.13.1 2026-11-17 LTS
+npm run test:emulator                          # exit 0
+   ℹ tests 14   ℹ pass 14   ℹ fail 0   ℹ cancelled 0   ℹ skipped 0
 ```
 
-`npm run test:emulator` is wired to fail loudly (`exit 2`, `EMULATOR_BLOCKED: …`) rather than skip. `winget` **is** available (`v1.29.380`), so `winget install --id Microsoft.OpenJDK.21 -e` would unblock it, but that installs a system-wide runtime — a machine change this phase did not make without the owner's approval. **The 12 emulator + rules tests were written and never executed; no emulator result is claimed.**
+C: was full (0 GB free); ~1.1 GB of regenerable caches (Windows/Temp, npm cache) were cleared first, and the MSI needed administrator rights. Neither step changed project files.
+
+Two genuine defects in the **test harness** were found only because the suite finally ran, and both were fixed without touching an assertion:
+
+1. `scripts/run-emulator-tests.js` spawned the `firebase.cmd` shim with `shell: true`; the shell split the project path at its space (`'D:\Anti' is not recognized`) and no test could start. It now runs `node_modules/firebase-tools/lib/bin/firebase.js` with `shell: false` and passes explicit test-file paths (cmd.exe does not expand globs, and Node treats a directory argument as a module entry point).
+2. `agent-core.emulator.test.js` "verification failure is never reported as success" called `executePlan` for a run that was never created (→ `AGENT_NOT_FOUND`), then, once created, stopped at `pending_approval` because no approval token was supplied. It now creates the run (as `startRun` does) and passes the executor's `approvalTokens` input. All three original assertions are unchanged.
+
+The emulator bound to the configured pinned port `127.0.0.1:8080` from `firebase.json`, with `--project demo-taskly-e2e` — no real project was touched, and the emulator data was discarded on shutdown.
+
+Because Windows only refreshes `PATH` for newly started processes, the JDK was invisible to the already-running shell and `npm run test:emulator` still reported `EMULATOR_BLOCKED`. The runner now locates a JDK itself (`JAVA_HOME`, then `Program Files\Microsoft`, `Eclipse Adoptium`, `Java`, `Amazon Corretto`, `Zulu`, `BellSoft`, highest version first) and puts it on the child's `PATH`, printing which `java` it used:
+
+```
+[emulator] java: C:\Program Files\Microsoft\jdk-21.0.13.103-hotspot\bin\java.exe
+npm run test:emulator   →   exit 0   (tests 14 / pass 14 / fail 0)
+```
+
+It still fails closed with `EMULATOR_BLOCKED` and exit 2 when no JDK exists at all.
 
 ---
 
@@ -92,7 +109,15 @@ $ docker --version    → command not found
 
 ### 4.2 Rules tests
 
-`tests/emulator/rules.emulator.test.js` asserts, through `@firebase/rules-unit-testing` against this exact rules file: agent collections unreadable/unwritable for an authenticated owner and for an unauthenticated client; task owner read allowed while other-user read/update/delete are denied; forged-owner create denied. **Not executed — Java blocker.** Static inspection is not a substitute for that evidence and is not presented as one.
+`tests/emulator/rules.emulator.test.js` ran against this exact rules file through `@firebase/rules-unit-testing` on the emulator — **3/3 pass**:
+
+| Test | Result |
+| --- | --- |
+| Agent collections unreadable/unwritable from the browser (`agentRuns`, `agentApprovals`, `agentConversations`, `agentMemories`, `agentIntegrations`, `agentUsage`, plus `agentRuns/*/steps` and `agentConversations/*/messages`) for both an authenticated owner and an unauthenticated client | ✔ denied as expected |
+| A task is readable only by its owner; another user's read, update and delete are denied | ✔ |
+| A user cannot create a document owned by someone else (`userId` forgery) | ✔ |
+
+The denial output in the emulator log confirms the rules (not a network error) produced them, e.g. `false for 'create' @ L666/L680`, `evaluation error at L519:24 for 'update'`.
 
 ---
 
@@ -186,7 +211,7 @@ Unchanged architecture: session lifecycle only. `POST /api/voice/session` mints 
 
 ## 10. Remaining blockers
 
-1. **Firestore emulator + rules tests** — no JDK on this machine (`winget` available; install needs owner approval).
+1. ~~Firestore emulator + rules tests — no JDK~~ — **resolved**: JDK 21 installed, 14/14 executed and passing.
 2. **Composio live** — no `COMPOSIO_API_KEY`, no `COMPOSIO_AUTH_CONFIG_*`.
 3. **Voice** — not implemented; needs a `ws` dependency, a Live-capable key and a billing decision.
 4. **Browser automation** — this host's preview bridge does not deliver mouse input, so click-driven UI paths stay unverified without a Playwright install (not present).

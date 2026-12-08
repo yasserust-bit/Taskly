@@ -72,11 +72,11 @@ None open. One high-severity defect was **found and fixed in this phase**:
 | No cross-user run/approval read | Live E2E `cross_user_access_is_refused` |
 | No cross-user write | Live E2E (both uids) + mocked write-tool tests per tool |
 | No cross-user usage/memory aggregation | Mocked store tests (UID_A vs UID_B) |
-| Agent collections closed to browser clients | Static rules inspection; emulator rules test **written, not executed** (Java blocker) |
+| Agent collections closed to browser clients | Static rules inspection **and** emulator rules execution (3/3 pass: owner and anonymous denied on every agent collection, forged-owner create denied, cross-user task access denied) |
 
 ## 6. What this review does not cover
 
-- Firestore rules enforcement is **not proven by execution** in this phase (no JDK). Static inspection is not equivalent evidence.
+- Firestore rules are proven by execution only for the cases in `tests/emulator/rules.emulator.test.js` (agent collections denied, task ownership, forged owner). Rules for `users`, `userSettings`, `exams`, `events`, rooms, quizzes and the store catalog are still covered by static inspection alone; there is no negative test for each of them.
 - Composio's real authorization behaviour (token scope, revocation semantics) is unverified.
 - Voice has no attack surface yet: no audio ingest exists.
 - No penetration testing, fuzzing or load testing was performed.

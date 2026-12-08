@@ -377,14 +377,35 @@ test('verification failure is never reported as success', { skip }, async () => 
     summary: 'كتابة تفشل في التحقق',
     steps: [{ stepId: 's1', toolId: 'fake_write', arguments: {}, explanation: 'اختبار', expectedResult: 'x', dependencies: [] }]
   };
+
+  // executePlan appends to a stored run, so the run has to exist first — exactly
+  // as createAgentService.startRun creates it before executing.
+  const runId = `${RUN}_verify_fail`;
+  const createdAtMs = Date.now();
+  await runStore.createRun({
+    runId,
+    userId: UID_A,
+    status: RUN_STATUS.RUNNING,
+    request: 'اختبار فشل التحقق',
+    plan: null,
+    planHash: null,
+    createdAtMs,
+    createdAt: new Date(createdAtMs).toISOString()
+  });
+
   const result = await executePlan({
-    runId: `${RUN}_verify_fail`, uid: UID_A, plan, registry, runStore,
-    verify: true, clock: { now: () => Date.now() }
+    runId, uid: UID_A, plan, registry, runStore,
+    verify: true, clock: { now: () => Date.now() },
+    // The write gate stops a write step that arrives without an approval token,
+    // so one is supplied here to reach the verifier. Token authenticity is not
+    // what this test covers — approval issuance/consumption are asserted in the
+    // approval tests above and in the real-Firestore E2E suite.
+    approvalTokens: { s1: 'verify-fail-test-token' }
   });
 
   assert.equal(result.steps[0].status, 'verification_failed');
   assert.notEqual(result.status, RUN_STATUS.COMPLETED);
   assert.equal(result.verificationFailures, 1);
-  const stored = await runStore.getRun(`${RUN}_verify_fail`, UID_A);
+  const stored = await runStore.getRun(runId, UID_A);
   assert.equal(stored.steps[0].verification.verified, false);
 });
