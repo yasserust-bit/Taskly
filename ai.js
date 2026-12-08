@@ -94,7 +94,18 @@ async function callGemini(key, systemPrompt, messages, jsonMode) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }
   }, payload);
-  return { provider: 'gemini', text: res?.candidates?.[0]?.content?.parts?.[0]?.text || '' };
+  // Token counts are passed through when (and only when) the provider reports
+  // them, so usage accounting never invents numbers.
+  const meta = res?.usageMetadata;
+  const usage = meta && Number.isFinite(meta.promptTokenCount)
+    ? {
+      source: 'provider_reported',
+      model,
+      inputTokens: Number(meta.promptTokenCount) || 0,
+      outputTokens: Number(meta.candidatesTokenCount) || 0
+    }
+    : null;
+  return { provider: 'gemini', text: res?.candidates?.[0]?.content?.parts?.[0]?.text || '', usage };
 }
 
 async function callOpenAI(key, systemPrompt, messages, jsonMode) {
@@ -111,7 +122,11 @@ async function callOpenAI(key, systemPrompt, messages, jsonMode) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }
   }, payload);
-  return { provider: 'openai', text: res?.choices?.[0]?.message?.content || '' };
+  const used = res?.usage;
+  const usage = used && Number.isFinite(used.prompt_tokens)
+    ? { source: 'provider_reported', model: payload.model, inputTokens: Number(used.prompt_tokens) || 0, outputTokens: Number(used.completion_tokens) || 0 }
+    : null;
+  return { provider: 'openai', text: res?.choices?.[0]?.message?.content || '', usage };
 }
 
 async function callClaude(key, systemPrompt, messages) {
@@ -130,7 +145,11 @@ async function callClaude(key, systemPrompt, messages) {
     }
   }, payload);
   const text = Array.isArray(res?.content) ? res.content.map(c => c.text || '').join('\n') : '';
-  return { provider: 'claude', text };
+  const used = res?.usage;
+  const usage = used && Number.isFinite(used.input_tokens)
+    ? { source: 'provider_reported', model: payload.model, inputTokens: Number(used.input_tokens) || 0, outputTokens: Number(used.output_tokens) || 0 }
+    : null;
+  return { provider: 'claude', text, usage };
 }
 
 /**

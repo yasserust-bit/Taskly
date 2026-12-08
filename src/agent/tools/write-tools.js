@@ -16,6 +16,14 @@
 
 const { AgentError } = require('../errors');
 
+/** Backend-comparison equality for verification: strings are compared trimmed. */
+function sameValue(stored, requested) {
+  if (requested === null) return stored === null || stored === undefined;
+  if (typeof requested === 'string') return String(stored ?? '').trim() === requested.trim();
+  if (typeof requested === 'number') return Number(stored) === requested;
+  return stored === requested;
+}
+
 function buildWriteTools({ dataSource, clock = Date }) {
   if (!dataSource) throw new AgentError('AGENT_INTERNAL', 'write tools require a dataSource');
 
@@ -92,7 +100,20 @@ function buildWriteTools({ dataSource, clock = Date }) {
       async verify(args, output, ctx) {
         const tasks = await dataSource.getTasks(ctx.uid);
         const found = tasks.find(t => t.id === args.taskId);
-        return { verified: Boolean(found), checks: [{ name: 'task_exists_after_update', ok: Boolean(found) }] };
+        // Existence alone is not evidence: a silently ignored update would still
+        // "verify". Every requested field must be readable in the stored document.
+        const fields = ['title', 'due', 'notes', 'subjectId', 'importance', 'est'].filter(k => args[k] !== undefined);
+        const mismatched = found
+          ? fields.filter(k => !sameValue(found[k], args[k]))
+          : fields;
+        const applied = Boolean(found) && mismatched.length === 0;
+        return {
+          verified: applied,
+          checks: [
+            { name: 'task_exists_after_update', ok: Boolean(found) },
+            { name: 'requested_fields_match_stored', ok: applied, ...(mismatched.length ? { detail: `mismatched: ${mismatched.join(', ')}` } : {}) }
+          ]
+        };
       }
     },
     {

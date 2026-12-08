@@ -51,6 +51,12 @@ function normalizeUsage(uid, entry = {}) {
   if (estimatedCostUsd !== null && source !== 'estimated') {
     throw new AgentError('AGENT_INVALID_REQUEST', 'التكلفة المقدّرة يجب أن تكون مسجّلة كمصدر estimated.');
   }
+  // A provider-reported cost is a different number from an estimate and is only
+  // accepted when the provider actually reported it.
+  const providerReportedCostUsd = numberOrNull(entry.providerReportedCostUsd);
+  if (providerReportedCostUsd !== null && source !== 'provider_reported') {
+    throw new AgentError('AGENT_INVALID_REQUEST', 'تكلفة المزوّد يجب أن تكون مسجّلة كمصدر provider_reported.');
+  }
   return {
     userId: uid,
     provider: entry.provider ? String(entry.provider).slice(0, 40) : null,
@@ -62,10 +68,47 @@ function normalizeUsage(uid, entry = {}) {
     audioInputMs: numberOrNull(entry.audioInputMs),
     audioOutputMs: numberOrNull(entry.audioOutputMs),
     estimatedCostUsd,
+    providerReportedCostUsd,
     estimateNotes: source === 'estimated' ? String(entry.estimateNotes || 'basis not stated').slice(0, 300) : null,
     usageSource: source,
     status: String(entry.status || 'completed').slice(0, 40),
     atMs: Number.isFinite(entry.atMs) ? entry.atMs : Date.now()
+  };
+}
+
+/**
+ * Map a finished agent run to a usage record.
+ *
+ * A `provider_reported` row is only produced when the provider supplied real
+ * token counts; a provider that returned an empty/partial usage object yields an
+ * `unavailable` row, never a reported zero. This is what keeps the quota numbers
+ * honest when a provider omits usage.
+ */
+function usageEntryFromRun(run, { model = null } = {}) {
+  const reported = run && run.plan && run.plan.usage;
+  const inputTokens = reported ? numberOrNull(reported.inputTokens) : null;
+  const outputTokens = reported ? numberOrNull(reported.outputTokens) : null;
+  const provider = (run && run.provider) || (reported && reported.provider) || 'unknown';
+  const hasCounts = inputTokens !== null || outputTokens !== null;
+
+  if (reported && reported.source === 'provider_reported' && hasCounts) {
+    return {
+      provider,
+      model: reported.model || model || null,
+      runId: (run && run.runId) || null,
+      inputTokens,
+      outputTokens,
+      usageSource: 'provider_reported',
+      status: (run && run.status) || 'unknown'
+    };
+  }
+
+  return {
+    provider,
+    model: model || null,
+    runId: (run && run.runId) || null,
+    usageSource: 'unavailable',
+    status: (run && run.status) || 'unknown'
   };
 }
 
@@ -114,7 +157,8 @@ function createUsageStore(getDb, { clock = Date } = {}) {
         totals.outputTokens += r.outputTokens || 0;
         totals.audioInputMs += r.audioInputMs || 0;
         totals.audioOutputMs += r.audioOutputMs || 0;
-        if (r.estimatedCostUsd !== null) totals.estimatedCostUsd += r.estimatedCostUsd;
+        if (r.estimatedCostUsd !== null && r.estimatedCostUsd !== undefined) totals.estimatedCostUsd += r.estimatedCostUsd;
+        if (r.providerReportedCostUsd !== null && r.providerReportedCostUsd !== undefined) totals.providerReportedCostUsd += r.providerReportedCostUsd;
       }
       return {
         uid,
@@ -153,6 +197,7 @@ module.exports = {
   DEFAULT_LIMITS,
   limitsFromEnv,
   normalizeUsage,
+  usageEntryFromRun,
   createUsageStore,
   evaluateQuota
 };

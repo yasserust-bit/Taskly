@@ -467,7 +467,9 @@ async function main() {
   };
   const outDir = path.join(__dirname, '..', '..', 'docs', 'evidence');
   fs.mkdirSync(outDir, { recursive: true });
-  const outFile = path.join(outDir, 'phase3b2-write-approval.json');
+  // Named per phase so each phase keeps its own evidence file instead of
+  // overwriting the previous one.
+  const outFile = path.join(outDir, `phase${(process.env.E2E_EVIDENCE_LABEL || '3b3')}-write-approval.json`);
   fs.writeFileSync(outFile, `${JSON.stringify(evidence, null, 2)}\n`);
   console.log(`\n[e2e] ${passed}/${results.length} passed, ${failed} failed`);
   console.log(`[e2e] evidence: ${path.relative(path.join(__dirname, '..', '..'), outFile)}`);

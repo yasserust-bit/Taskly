@@ -26,7 +26,7 @@ const { createVoiceSessionManager } = require('./voice');
 const { createIntegrationManager } = require('./integrations');
 const { createConversationStore } = require('./conversations');
 const { createMemoryStore } = require('./memory');
-const { createUsageStore, evaluateQuota, limitsFromEnv, normalizeUsage } = require('./usage');
+const { createUsageStore, evaluateQuota, limitsFromEnv, normalizeUsage, usageEntryFromRun } = require('./usage');
 const { buildContext, selectRelevantMemories, isSensitiveContent } = require('./context');
 
 // Required lazily so importing the agent (e.g. in tests) never initializes Firebase.
@@ -52,7 +52,9 @@ function createDefaultAgentService() {
     if (!res || typeof res.text !== 'string' || !res.text.trim()) {
       throw new Error('no AI provider configured');
     }
-    return { text: res.text, provider: res.provider };
+    // Pass the provider's own token report through (or nothing) so usage
+    // accounting never has to guess a number.
+    return { text: res.text, provider: res.provider, usage: res.usage || null };
   };
 
   const planner = createPlanner({
@@ -94,6 +96,7 @@ module.exports = {
   evaluateQuota,
   limitsFromEnv,
   normalizeUsage,
+  usageEntryFromRun,
   buildContext,
   selectRelevantMemories,
   isSensitiveContent,

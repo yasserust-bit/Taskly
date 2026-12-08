@@ -13,9 +13,14 @@ const {
   selectRelevantMemories,
   isSensitiveContent,
   evaluateQuota,
-  limitsFromEnv
+  limitsFromEnv,
+  createAgentService,
+  createPlanner,
+  createRegistry,
+  createMemoryRunStore,
+  buildReadOnlyTools
 } = require('../../src/agent');
-const { UID_A } = require('./helpers');
+const { UID_A, createFixtureDataSource, validPlan } = require('./helpers');
 
 test('sensitive content is detected', () => {
   assert.equal(isSensitiveContent('my password is hunter2'), true);
@@ -76,6 +81,58 @@ test('quota evaluation blocks when a daily limit is reached', () => {
   assert.equal(evaluateQuota({ summary, limits, runsToday: 2 }).allowed, false);
   assert.deepEqual(evaluateQuota({ summary, limits, runsToday: 2 }).reasons, ['agent_runs_daily_limit']);
   assert.equal(evaluateQuota({ summary: { totals: { inputTokens: 1000 } }, limits, runsToday: 0 }).allowed, false);
+});
+
+test('provider-reported token usage flows from the planner into the stored run', async () => {
+  const dataSource = createFixtureDataSource();
+  const registry = createRegistry(buildReadOnlyTools({ dataSource }));
+  const llm = async () => ({
+    text: JSON.stringify(validPlan()),
+    provider: 'gemini',
+    usage: { source: 'provider_reported', model: 'gemini-test', inputTokens: 11, outputTokens: 7 }
+  });
+  const planner = createPlanner({ registry, llm });
+  const plan = await planner.plan({ uid: UID_A, request: 'اعرض مهامي' });
+  assert.equal(plan.usage.inputTokens, 11);
+  assert.equal(plan.usage.source, 'provider_reported');
+
+  const service = createAgentService({ registry, planner, runStore: createMemoryRunStore() });
+  const { run } = await service.startRun({ uid: UID_A, request: 'اعرض مهامي' });
+  assert.equal(run.plan.usage.inputTokens, 11, 'the provider report is persisted, not guessed');
+});
+
+test('a provider that reports no usage stores no usage instead of zeros', async () => {
+  const dataSource = createFixtureDataSource();
+  const registry = createRegistry(buildReadOnlyTools({ dataSource }));
+  const planner = createPlanner({ registry, llm: async () => ({ text: JSON.stringify(validPlan()), provider: 'builtin' }) });
+  const service = createAgentService({ registry, planner, runStore: createMemoryRunStore() });
+  const { run } = await service.startRun({ uid: UID_A, request: 'اعرض مهامي' });
+  assert.equal(run.plan.usage, null);
+});
+
+test('run-to-usage mapping never reports tokens the provider did not supply', () => {
+  const { usageEntryFromRun } = require('../../src/agent');
+
+  const complete = usageEntryFromRun({
+    runId: 'run_1', provider: 'gemini', status: 'completed',
+    plan: { usage: { source: 'provider_reported', model: 'gemini-test', inputTokens: 120, outputTokens: 40 } }
+  });
+  assert.equal(complete.usageSource, 'provider_reported');
+  assert.equal(complete.inputTokens, 120);
+  assert.equal(complete.outputTokens, 40);
+  assert.equal(complete.model, 'gemini-test');
+
+  // A provider that answered but sent no counts must not become a reported zero.
+  const partial = usageEntryFromRun({
+    runId: 'run_2', provider: 'gemini', status: 'completed',
+    plan: { usage: { source: 'provider_reported', model: 'gemini-test' } }
+  });
+  assert.equal(partial.usageSource, 'unavailable');
+  assert.equal(partial.inputTokens, undefined);
+
+  const none = usageEntryFromRun({ runId: 'run_3', provider: 'builtin', status: 'rejected', plan: { usage: null } });
+  assert.equal(none.usageSource, 'unavailable');
+  assert.equal(none.status, 'rejected');
 });
 
 test('quota limits fall back to safe defaults on bad env values', () => {

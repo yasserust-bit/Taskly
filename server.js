@@ -171,10 +171,12 @@ app.use(express.static(PUBLIC_DIR, { maxAge: 0, etag: false }));
 /* ── Firebase Auth Middleware ────────────────── */
 async function requireAuth(req, res, next) {
   try {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7).trim()
-      : (req.query?.token ? String(req.query.token) : '');
+    // Only the Authorization header carries a credential for HTTP APIs. Query
+    // parameters end up in proxy logs, browser history and Referer headers; the
+    // WebSocket upgrade has its own `?token=` path (ws-firebase.js) and does not
+    // reuse this middleware.
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
     if (!token) return res.status(401).json({ error: 'غير مسجل دخول' });
 
@@ -773,6 +775,15 @@ app.post('/api/agent/runs', requireAuth, rateLimitAi, async (req, res) => {
       request: req.body?.request,
       idempotencyKey: idempotencyKey || undefined
     });
+    // Usage accounting for text runs. A provider that reported tokens is stored
+    // as provider_reported; otherwise the record says 'unavailable' — it is never
+    // turned into a zero-token "reported" row.
+    if (!duplicate && run && run.runId) {
+      try {
+        const usageStore = agent.createUsageStore(() => require('./firebase-admin').db);
+        await usageStore.record(req.uid, agent.usageEntryFromRun(run));
+      } catch (_) { /* usage accounting must never fail a run */ }
+    }
     res.status(duplicate ? 200 : 201).json({
       runId: run.runId,
       duplicate,
@@ -797,25 +808,23 @@ app.get('/api/agent/runs/:id', requireAuth, async (req, res) => {
   } catch (err) { respondAgentError(res, err); }
 });
 
-// Approval issuance/consumption is intentionally NOT exposed in Phase 3A: write
-// execution is disabled, so any approval request is refused outright.
-app.post('/api/agent/approvals', requireAuth, (req, res) => {
-  res.status(403).json({
-    error: 'اعتماد التنفيذ الكتابي غير مفعّل في هذه المرحلة. الأدوات القرائية فقط متاحة.',
-    code: 'AGENT_WRITE_DISABLED'
-  });
-});
-
 /* ── Agent Approvals (Phase 3B) ─────────────── */
 app.get('/api/agent/approvals', requireAuth, async (req, res) => {
   // list pending approvals is not stored centrally; return empty scaffold
   res.json({ approvals: [] });
 });
 
+// Fails closed: while write execution is disabled (the default) no approval can
+// be minted. The gate lives in this single handler — a second stub handler for
+// the same route used to shadow it, which made the approval API unreachable.
 app.post('/api/agent/approvals', requireAuth, rateLimitAi, async (req, res) => {
   try {
+    const svc = agent.getAgentService();
+    if (!svc.capabilities().writeExecutionEnabled) {
+      throw new agent.AgentError('AGENT_WRITE_DISABLED', 'اعتماد التنفيذ الكتابي غير مفعّل في هذه المرحلة. الأدوات القرائية فقط متاحة.');
+    }
     const { runId, stepId } = req.body || {};
-    const rec = await agent.getAgentService().requestApproval({ uid: req.uid, runId, stepId });
+    const rec = await svc.requestApproval({ uid: req.uid, runId, stepId });
     res.status(201).json(rec);
   } catch (err) { respondAgentError(res, err); }
 });
@@ -980,12 +989,38 @@ app.get('/api/agent/usage', requireAuth, async (req, res) => {
     const usageStore = agent.createUsageStore(() => require('./firebase-admin').db);
     const sinceMs = Number(req.query?.sinceMs) || 0;
     const summary = await usageStore.summary(req.uid, { sinceMs });
+
+    // Daily quota window. The boundary is the server's local midnight; the window
+    // is reported explicitly so the numbers are never ambiguous. Quota must be
+    // evaluated over that window only — evaluating lifetime totals against a daily
+    // cap would permanently block a user once their history exceeded the cap.
+    const QUOTA_TZ_OFFSET_MINUTES = Number(process.env.AGENT_QUOTA_TZ_OFFSET_MINUTES);
+    const nowMs = Date.now();
+    const localNow = Number.isFinite(QUOTA_TZ_OFFSET_MINUTES)
+      ? new Date(nowMs + QUOTA_TZ_OFFSET_MINUTES * 60000)
+      : new Date(nowMs);
+    const dayStartMs = Number.isFinite(QUOTA_TZ_OFFSET_MINUTES)
+      ? Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate()) - QUOTA_TZ_OFFSET_MINUTES * 60000
+      : (() => { const d = new Date(nowMs); d.setHours(0, 0, 0, 0); return d.getTime(); })();
+
+    const daySummary = dayStartMs > 0 ? await usageStore.summary(req.uid, { sinceMs: dayStartMs }) : summary;
     const runs = await agent.getAgentService().listRuns({ uid: req.uid, limit: 50 });
-    const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
-    const runsToday = runs.filter(r => Number(r.createdAtMs) >= dayStart.getTime()).length;
-    const quota = agent.evaluateQuota({ summary, limits: agent.limitsFromEnv(), runsToday });
+    const runsToday = runs.filter(r => Number(r.createdAtMs) >= dayStartMs).length;
+    const limits = agent.limitsFromEnv();
+    const quota = agent.evaluateQuota({ summary: daySummary, limits, runsToday });
     res.set('Cache-Control', 'private, no-store');
-    res.json({ summary, quota });
+    res.json({
+      summary,
+      quota: {
+        ...quota,
+        window: {
+          startMs: dayStartMs,
+          endMs: nowMs,
+          timezone: Number.isFinite(QUOTA_TZ_OFFSET_MINUTES) ? `utc${QUOTA_TZ_OFFSET_MINUTES >= 0 ? '+' : ''}${QUOTA_TZ_OFFSET_MINUTES}min` : 'server_local'
+        },
+        used: { ...quota.used, tokens: (daySummary.totals?.inputTokens || 0) + (daySummary.totals?.outputTokens || 0) }
+      }
+    });
   } catch (err) { respondAgentError(res, err); }
 });
 
@@ -1001,11 +1036,13 @@ app.post('/api/ai/voice/token', requireAuth, rateLimitAi, async (req, res) => {
           docs: 'https://platform.openai.com/docs/guides/realtime'
         });
       }
+      // gpt-4o-realtime-preview is shut down upstream (all snapshots retired), so
+      // the model is configurable and defaults to the current recommended one.
       const session = await ai.httpJson('https://api.openai.com/v1/realtime/sessions', {
         method: 'POST',
         headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' }
       }, {
-        model: 'gpt-4o-realtime-preview',
+        model: (process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1').trim(),
         voice: 'alloy',
         instructions: 'You are Taskly Voice Study Assistant. Speak clearly in Arabic or English to help the student organize study sessions and understand concepts.'
       });

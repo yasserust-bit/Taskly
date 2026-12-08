@@ -108,7 +108,9 @@ function createAgentService({ registry, planner, runStore, approvals = null, clo
 
       await runStore.updateRun(runId, uid, {
         status: RUN_STATUS.RUNNING,
-        plan: { summary: plan.summary, steps: plan.steps, repaired: plan.repaired },
+        // `usage` is the provider's own report (or null when it reported none);
+        // it is stored so accounting never has to guess.
+        plan: { summary: plan.summary, steps: plan.steps, repaired: plan.repaired, usage: plan.usage || null },
         planHash: plan.planHash,
         provider: plan.provider,
         stepCount: plan.steps.length
@@ -276,10 +278,46 @@ function createAgentService({ registry, planner, runStore, approvals = null, clo
      */
     async rejectApproval({ uid, runId, stepId }) {
       const run = await runStore.getRun(runId, uid);
+      const plan = run.plan;
+      if (!plan || !Array.isArray(plan.steps)) throw new AgentError('AGENT_NOT_FOUND', 'الخطة غير موجودة.');
+      const step = plan.steps.find(s => s.stepId === stepId);
+      if (!step) throw new AgentError('AGENT_NOT_FOUND', 'الخطوة غير موجودة في الخطة.');
+      const tool = registry.get(step.toolId);
+      // A rejection is only meaningful for a write step that has not run yet.
+      // Without this guard a rejection could overwrite an executed step's trace.
+      if (tool.scope !== 'write') throw new AgentError('AGENT_INVALID_REQUEST', 'الخطوة ليست كتابية.');
       const stepRec = (run.steps || []).find(s => s.stepId === stepId);
-      if (stepRec) {
-        await runStore.appendStep(runId, uid, { ...stepRec, status: 'rejected' });
+      if (stepRec && (stepRec.status === 'succeeded' || stepRec.status === 'verification_failed')) {
+        throw new AgentError('AGENT_APPROVAL_USED', 'تم تنفيذ هذه الخطوة بالفعل، ولا يمكن رفضها بعد التنفيذ.');
       }
+      if (stepRec && stepRec.status === 'rejected') {
+        return { runId, stepId, status: 'rejected', alreadyRejected: true };
+      }
+      if (stepRec && stepRec.status !== 'pending_approval' && stepRec.status !== 'pending') {
+        throw new AgentError('AGENT_APPROVAL_INVALID', 'لا يمكن رفض خطوة في هذه الحالة.');
+      }
+      await runStore.appendStep(runId, uid, {
+        ...(stepRec || {
+          stepId,
+          index: plan.steps.indexOf(step),
+          toolId: step.toolId,
+          scope: tool.scope,
+          requiresApproval: tool.requiresApproval,
+          arguments: step.arguments,
+          explanation: step.explanation,
+          expectedResult: step.expectedResult,
+          dependencies: step.dependencies || [],
+          attempts: 0,
+          startedAtMs: null,
+          finishedAtMs: null,
+          durationMs: null,
+          output: null,
+          outputSummary: '',
+          verification: null
+        }),
+        status: 'rejected',
+        error: { code: 'AGENT_APPROVAL_REJECTED', message: 'رفض المستخدم تنفيذ هذه الخطوة.' }
+      });
       await runStore.updateRun(runId, uid, { status: 'completed_with_errors' });
       return { runId, stepId, status: 'rejected' };
     }

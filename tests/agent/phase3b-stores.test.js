@@ -120,6 +120,26 @@ test('usage record normalizes fields and rejects an estimated cost without a sta
   assert.equal(estimated.estimatedCostUsd, 0.02);
 });
 
+test('provider-reported cost is a separate number and is never invented', async () => {
+  const { usage } = stores();
+  await assert.rejects(
+    () => usage.record(UID_A, { providerReportedCostUsd: 0.5, usageSource: 'estimated', estimateNotes: 'x' }),
+    err => err.code === 'AGENT_INVALID_REQUEST'
+  );
+  await assert.rejects(
+    () => usage.record(UID_A, { providerReportedCostUsd: 0.5, usageSource: 'unavailable' }),
+    err => err.code === 'AGENT_INVALID_REQUEST'
+  );
+
+  await usage.record(UID_A, { providerReportedCostUsd: 0.25, usageSource: 'provider_reported' });
+  await usage.record(UID_A, { inputTokens: 10, usageSource: 'estimated', estimatedCostUsd: 0.001, estimateNotes: 'price/env' });
+  await usage.record(UID_A, { usageSource: 'unavailable' });
+
+  const summary = await usage.summary(UID_A);
+  assert.equal(summary.totals.providerReportedCostUsd, 0.25, 'only the provider-reported cost counts');
+  assert.equal(summary.totals.estimatedCostUsd, 0.001);
+});
+
 test('usage summary separates provider-reported from estimated values', async () => {
   const { usage } = stores();
   await usage.record(UID_A, { inputTokens: 100, outputTokens: 50, usageSource: 'provider_reported' });

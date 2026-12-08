@@ -78,10 +78,43 @@ Sources: `ai.google.dev/gemini-api/docs/live-api/*` and `docs.cloud.google.com/.
 
 - Record `audioInputMs` / `audioOutputMs` from measured frame counts with `usageSource: 'estimated'` and `estimateNotes`, or `provider_reported` if the provider reports `usageMetadata`. Feed `evaluateQuota` (`maxVoiceMinutesPerDay`); refuse a new session when the daily limit is reached.
 
+## 3.10 Phase 3B.3 re-verification (2026-12-08)
+
+Provider documentation was re-read this phase; nothing below changes the "not implemented" status.
+
+| Item | Verified fact | Consequence |
+| --- | --- | --- |
+| Model | `gemini-3.8-live` is **GA** and documented as the recommended low-latency voice model (native audio, transcription, VAD, tool use). `provider-config.js` already defaults to it | The configured id is current — an id existing is still not proof the key has access |
+| WebSocket | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | Unchanged |
+| Ephemeral tokens | `POST /v1beta/auth_tokens` (`uses`, `expireTime`, `newSessionExpireTime`), consumed via `BidiGenerateContentConstrained?access_token=` | Unchanged; a session must reconnect with `sessionResumption` about every 10 minutes |
+| Audio formats | input 16-bit PCM 16 kHz LE; output 16-bit PCM 24 kHz LE | Unchanged |
+| OpenAI realtime | `gpt-4o-realtime-preview` is **shut down** (all snapshots). Current ids are `gpt-realtime`, `gpt-realtime-2.1`, … | **Fixed in this phase:** `POST /api/ai/voice/token` now uses `OPENAI_REALTIME_MODEL` (default `gpt-realtime-2.1`) instead of the retired model |
+| OpenAI endpoint | Current docs create short-lived secrets with `POST /v1/realtime/client_secrets`; `POST /v1/realtime/sessions` is still documented | The route still uses `/realtime/sessions`. Migrate when voice work starts — not changed in this hardening phase |
+
+### Readiness checklist (all items still missing unless stated)
+
+| # | Requirement | State |
+| --- | --- | --- |
+| 1 | Session lifecycle | **Exists** — in-memory record, uid ownership, TTL, concurrency cap |
+| 2 | Authentication model | **Exists** — Firebase ID token → `req.uid`; server-side only |
+| 3 | Provider configuration | **Exists** — `provider-config.js`, `GEMINI_LIVE_MODEL` default `gemini-3.8-live` |
+| 4 | Browser audio pipeline | **Missing** — no `public/voice.js`, no AudioWorklet |
+| 5 | WebSocket / realtime transport | **Missing** — no `ws` dependency, no `/ws/voice` route |
+| 6 | Microphone capture | **Missing** — no `getUserMedia` in any file |
+| 7 | Audio output / playback | **Missing** — no PCM decode or playback queue |
+| 8 | Transcription | **Missing** — `inputAudioTranscription` was never requested |
+| 9 | VAD / interruption | **Missing** |
+| 10 | Reconnect / expiry behaviour | **Partial** — server-side `expiresAtMs` exists; no client reconnect, no resumption |
+| 11 | Agent Core tool bridge | **Missing** — nothing maps Live `toolCall` to `registry.validateCall` |
+| 12 | Realtime usage accounting | **Partial** — a session is recorded honestly as `usageSource:'unavailable'`; no audio duration or token numbers exist |
+
+A permanent API key must never be sent to the browser: the plan in §3.2 keeps the socket server-side (or issues an ephemeral constrained token), and voice must reuse `registry`, `approvals` and `verifyStep` so audio cannot bypass the text agent's UID, permissions, approval or verification rules.
+
 ## 4. Blockers and required decisions
 
 1. **Provider key**: `GEMINI_API_KEY` is present in this environment, but no Live-API call has been made from this repo; capacity and quota on that key are unverified.
 2. **No WebSocket dependency** is installed; adding `ws` is required for the server proxy.
 3. **No browser audio E2E harness**: microphone input cannot be exercised by the current preview bridge; testing requires a virtual audio device or a recorded PCM fixture replayed into the pipeline.
 4. **Billing/quota**: a Live session bills per audio token; the daily voice limit must be confirmed with the owner before enabling.
-5. **Not implemented, not started**: everything in §3. `POST /api/voice/session` today only mints a record.
+5. **Not implemented, not started**: everything in §3 (items 1–3 exist, 10 and 12 are partial). `POST /api/voice/session` today only mints a record.
+6. **No microphone in the test environment**: the browser automation host used in Phase 3B.3 cannot deliver mouse or audio-device input, so even a completed pipeline would need a recorded PCM fixture replayed server-side before it could be called tested.

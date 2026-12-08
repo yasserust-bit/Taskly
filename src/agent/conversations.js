@@ -33,8 +33,20 @@ function createConversationStore(getDb) {
     async appendMessage(uid, id, msg) {
       await this.get(uid, id); // ownership
       const now = Date.now();
+      // Bound every field: a message document must stay far below Firestore's
+      // 1 MiB document limit, and message content is untrusted client input.
+      const content = String((msg && msg.content) || '').slice(0, 8000);
+      if (!content.trim()) throw new AgentError('AGENT_INVALID_REQUEST', 'نص الرسالة مطلوب.');
+      const role = ['user', 'assistant', 'system', 'tool'].includes(msg && msg.role) ? msg.role : 'user';
       const ref = db().collection(COLL).doc(id).collection(MSGS).doc();
-      await ref.set({ id: ref.id, ...msg, createdAtMs: now });
+      await ref.set({
+        id: ref.id,
+        role,
+        content,
+        runId: msg && msg.runId ? String(msg.runId).slice(0, 120) : null,
+        toolCalls: msg && msg.toolCalls ? msg.toolCalls : null,
+        createdAtMs: now
+      });
       await db().collection(COLL).doc(id).set({ updatedAtMs: now, messageCount: (await db().collection(COLL).doc(id).collection(MSGS).count().get()).data().count }, { merge: true });
       return ref.id;
     },

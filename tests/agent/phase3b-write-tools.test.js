@@ -97,6 +97,21 @@ test('update_task cannot modify a task owned by another user', async () => {
   assert.notEqual(still.title, 'hijack');
 });
 
+test('update_task verification fails when the backend silently ignores the update', async () => {
+  const dataSource = createFixtureDataSource();
+  // Simulate a write that resolves without persisting anything (the historical
+  // "no-op verification" bug): existence alone must not be reported as success.
+  const real = dataSource.updateTask;
+  dataSource.updateTask = async (uid, id) => { await real(uid, id, {}); return { id }; };
+
+  const registry = createRegistry(buildWriteTools({ dataSource }), { writeExecutionEnabled: true });
+  const target = (await dataSource.getTasks(UID_A))[0];
+  const { verification } = await runTool(registry, 'update_task', { taskId: target.id, title: 'لن يُحفظ' });
+
+  assert.equal(verification.verified, false, 'an unapplied update must never verify');
+  assert.ok(verification.checks.some(c => c.name === 'requested_fields_match_stored' && c.ok === false));
+});
+
 test('complete_task is idempotent and verifies the done flag', async () => {
   const { dataSource, registry } = setup();
   const target = (await dataSource.getTasks(UID_A)).find(t => !t.done);
@@ -188,6 +203,17 @@ test('delete_calendar_event cannot delete another user\'s event', async () => {
     err => err.code === 'AGENT_NOT_FOUND'
   );
   assert.ok((await dataSource.getEvents(UID_B)).some(e => e.id === foreign.id));
+});
+
+test('add_study_session verification fails when the stored minutes differ', async () => {
+  const dataSource = createFixtureDataSource();
+  const real = dataSource.addManualSession;
+  dataSource.addManualSession = async (uid, data) => real(uid, { ...data, minutes: 5 });
+  const registry = createRegistry(buildWriteTools({ dataSource }), { writeExecutionEnabled: true });
+
+  const { verification } = await runTool(registry, 'add_study_session', { minutes: 25 });
+  assert.equal(verification.verified, false);
+  assert.ok(verification.checks.some(c => c.name === 'session_minutes_match' && c.ok === false));
 });
 
 test('add_study_session records minutes for the authenticated user only', async () => {

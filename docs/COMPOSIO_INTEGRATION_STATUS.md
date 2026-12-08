@@ -58,8 +58,22 @@ Missing-key behaviour is fail-closed: `configured()` is false, `listConnections`
 6. **Token lifecycle** — expired/refreshed credentials are only mapped to a status string; no refresh path is implemented.
 7. **Local persistence** — `agentIntegrations` is denied by rules and reserved, but no store writes to it. Composio remains the single source of truth; `userId` is always the Firebase uid.
 
+## 4.1 Phase 3B.3 documentation re-verification (2026-12-08)
+
+Read against `docs.composio.dev` this phase. No code change was needed.
+
+| Item | Confirmed |
+| --- | --- |
+| `POST /api/v3.1/connected_accounts/link` | Present and current. `201` returns `link_token`, `redirect_url`, `expires_at`, `connected_account_id`, `account_type` (`PRIVATE`/`SHARED`) |
+| `POST /api/v3.1/connected_accounts` | Retired **for Composio-managed OAuth** (`400` from 2026-07-03, now past); still valid for custom auth configs and non-OAuth schemes |
+| `POST /api/v3.1/tools/execute/{tool_slug}` | Current; body takes `connected_account_id`, `user_id`, `version` (defaults to latest). Our client sends `version:'latest'` |
+| Version parameter placement | `version` is a **body** field for execute and a **query** field for `GET /tools/{slug}` — the client only uses the body form, which matches |
+| Auth | `x-api-key` header (or `x-user-api-key`); the client never writes the key into a URL |
+| `GET /connected_accounts?user_ids=` | Used by `listConnections`, and results are filtered again by `userId === uid`. **Not confirmed** against the endpoint reference in this phase: if the field name differs, the local filter still prevents cross-user exposure but the call could return another user's rows to be discarded, or nothing at all. Verify on the first live call |
+
 ## 5. Honest summary
 
 - Implemented and unit-tested: HTTP contract, uid scoping, ownership checks on revoke, error mapping, fail-closed configuration.
 - Corrected against current provider documentation: the OAuth initiation endpoint.
 - **Not proven to work**: any interaction with the real Composio service.
+- **Blocked in 3B.3 as well**: no `COMPOSIO_API_KEY` and no auth-config ids exist in this environment, so no live OAuth, status poll, execution or revoke was attempted. The `user_ids` query parameter of `GET /connected_accounts` is the one contract detail that documentation reading did not settle; it is the first thing to check on a live call.

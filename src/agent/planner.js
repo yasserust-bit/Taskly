@@ -187,7 +187,7 @@ function createPlanner({ registry, llm, maxSteps = DEFAULT_MAX_STEPS, clock = Da
 
     /**
      * @param {{uid: string, request: string, signal?: AbortSignal}} input
-     * @returns {Promise<{summary, steps, planHash, provider, repaired, raw}>}
+     * @returns {Promise<{summary, steps, planHash, provider, usage, repaired, raw}>}
      */
     async plan({ uid, request, signal }) {
       if (!uid) throw new AgentError('AGENT_INVALID_REQUEST', 'غياب هوية المستخدم الموثوقة.');
@@ -201,7 +201,7 @@ function createPlanner({ registry, llm, maxSteps = DEFAULT_MAX_STEPS, clock = Da
 
       try {
         const plan = validatePlan(parsePlanJson(first.text), registry, limit);
-        return { ...plan, planHash: planFingerprint(plan.steps), provider: first.provider || 'unknown', repaired: false, raw: first.text };
+        return { ...plan, planHash: planFingerprint(plan.steps), provider: first.provider || 'unknown', usage: first.usage || null, repaired: false, raw: first.text };
       } catch (firstError) {
         // One — and only one — repair attempt. The model sees the exact validation
         // failure and must return a fully corrected plan.
@@ -218,7 +218,7 @@ function createPlanner({ registry, llm, maxSteps = DEFAULT_MAX_STEPS, clock = Da
         const second = await callProvider({ system, user: repairUser });
         try {
           const plan = validatePlan(parsePlanJson(second.text), registry, limit);
-          return { ...plan, planHash: planFingerprint(plan.steps), provider: second.provider || 'unknown', repaired: true, raw: second.text };
+          return { ...plan, planHash: planFingerprint(plan.steps), provider: second.provider || 'unknown', usage: second.usage || null, repaired: true, raw: second.text };
         } catch (secondError) {
           throw new AgentError(secondError.code || 'AGENT_PLAN_INVALID', secondError.message, {
             details: {
