@@ -59,7 +59,7 @@ Also added: `scripts/verify-cleanup.js` (read-only leftover check) and `scripts/
 | Unit (`npm test`) | 104 | 104 | 0 | 0 | Mocked, in-process |
 | Phase 3A (`npm run test:agent:phase3a`) | 35 | 35 | 0 | 0 | Mocked |
 | Phase 3B (`npm run test:agent:phase3b`) | 63 | 63 | 0 | 0 | Mocked |
-| Firestore Emulator (`npm run test:emulator`) | 14 | 14 | 0 | 0 | Real Firebase Firestore emulator, JDK 21 |
+| Firestore Emulator (`npm run test:emulator`) | 30 | 30 | 0 | 0 | Real Firebase Firestore emulator, JDK 21 |
 | Real Firestore E2E (`npm run test:e2e:write-approval`) | 14 | 14 | 0 | 0 | Live Firestore, throwaway uids |
 | Browser E2E | 1 login + 1 reload + 12 API flows from the page session + 3 real agent runs | see §5 | 0 | launcher click, panel chat, approval dialog | Real Chromium |
 | Composio Live | 0 | 0 | 0 | **9 contract tests only** | **BLOCKED — no API key / auth config** |
@@ -76,6 +76,8 @@ java -version                                  # openjdk 21.0.13.1 2026-11-17 LT
 npm run test:emulator                          # exit 0
    ℹ tests 14   ℹ pass 14   ℹ fail 0   ℹ cancelled 0   ℹ skipped 0
 ```
+
+That was the suite size at the moment the blocker was cleared; §3.2 extends the same suite to 30 tests, and 30/30 is the final executed result.
 
 C: was full (0 GB free); ~1.1 GB of regenerable caches (Windows/Temp, npm cache) were cleared first, and the MSI needed administrator rights. Neither step changed project files.
 
@@ -95,11 +97,28 @@ npm run test:emulator   →   exit 0   (tests 14 / pass 14 / fail 0)
 
 It still fails closed with `EMULATOR_BLOCKED` and exit 2 when no JDK exists at all.
 
+### 3.2 Rules coverage expansion (same phase, executed)
+
+The first emulator run proved only 3 rules tests, and the other collections had been reviewed by reading `firestore.rules`. That gap was closed in the same phase:
+
+```
+npm run test:emulator   →   exit 0   (tests 30 / pass 30 / fail 0 / skipped 0)
+```
+
+| File | Rules tests | Collections covered by execution |
+| --- | ---: | --- |
+| `tests/emulator/rules.emulator.test.js` | 3 | agent collections (+ `steps`, `messages`), `tasks`, forged-owner create |
+| `tests/emulator/rules-collections.emulator.test.js` (new) | 16 | `users`, `usersPublic`, `userSettings`, `subjects`, `tasks` (create invariants), `dailyGoals`, `exams`, `events`, `focusSessions`, `focusLocks`, `schedules`, `uploadedDocuments`, `aiConversations`, `coinTransactions`, `activeTimers`, `friendships`, `studyRooms`, `roomParticipants`, `roomQuizzes` (+ `/answers`), `storeItems`, `userInventory`, undeclared collections (default deny) |
+
+One genuine harness defect surfaced only because a second rules file was added: `node --test` runs the two rules files as **separate parallel processes** against one emulator project, and each file's `clearFirestore()` deleted the other file's seeded documents. The symptom was `evaluation error … Null value error` on `resource.data` in two tests (`tasks` and `userSettings`), which reads like a rules bug but was a test-isolation bug. Each rules file now initialises its own emulator namespace (`<project>-rules`, `<project>-rules-collections`); no assertion was changed or relaxed.
+
 ---
 
 ## 4. Firestore security
 
-### 4.1 Static inspection of `firestore.rules`
+### 4.1 Rules modelling (static inspection)
+
+Read from `firestore.rules` only — no case in this subsection is claimed as tested:
 
 - Every agent collection is explicitly closed: `agentRuns` (+ `/steps`), `agentApprovals`, `agentConversations` (+ `/messages`), `agentMemories`, `agentIntegrations` → `allow read, write: if false`.
 - A default-deny fallback (`match /{document=**} { allow read, write: if false }`) closes anything undeclared.
@@ -107,17 +126,37 @@ It still fails closed with `EMULATOR_BLOCKED` and exit 2 when no JDK exists at a
 - `users` keeps `coins/xp/level/studyMinutes/completedTasks` immutable to the client (server Admin SDK only).
 - Client SDK can never satisfy an approval: `agentApprovals` is unreadable and unwritable, so approval state exists only server-side. Client rules and Admin SDK behaviour are not conflated anywhere in the code.
 
-### 4.2 Rules tests
+### 4.2 Rules coverage matrix (emulator-executed)
 
-`tests/emulator/rules.emulator.test.js` ran against this exact rules file through `@firebase/rules-unit-testing` on the emulator — **3/3 pass**:
+19 rules tests ran against this exact rules file through `@firebase/rules-unit-testing` with the **client SDK** on the emulator — **19/19 pass**. Denials come from the rules, not the transport: the emulator log prints `PERMISSION_DENIED` together with the matching `false for 'create'|'update'|'delete'|'get' @ L…` line.
 
-| Test | Result |
-| --- | --- |
-| Agent collections unreadable/unwritable from the browser (`agentRuns`, `agentApprovals`, `agentConversations`, `agentMemories`, `agentIntegrations`, `agentUsage`, plus `agentRuns/*/steps` and `agentConversations/*/messages`) for both an authenticated owner and an unauthenticated client | ✔ denied as expected |
-| A task is readable only by its owner; another user's read, update and delete are denied | ✔ |
-| A user cannot create a document owned by someone else (`userId` forgery) | ✔ |
+| Collection | Ownership / access model | Allowed (executed) | Denied (executed) | Remaining gap |
+| --- | --- | --- | --- | --- |
+| `users/{uid}` | Owner reads; owner updates profile fields; create/delete Admin SDK only | owner `get`; owner update of `displayName` + `username`/`usernameLower` | other-user `get`; anon `get`; client `create`; `delete`; `coins` write; `level` write; `email` change; `uid` change; 2-char username; `javascript:` photoURL; other-user update | `demoSeededAt` immutability and the 30-char username boundary not asserted; no list/query case |
+| `usersPublic/{uid}` | Any authenticated user reads; Admin SDK writes | owner `get`; other signed-in user `get` | anon `get`; `update`; client `create`; `delete` | — |
+| `userSettings/{uid}` | Owner CRUD; validated on create and update | owner `create`/`get`/`update`(theme)/`delete` with a fully valid doc | `theme:'neon'`; `dailyHours:0.2`; `focusMin:1`; `musicVolume:2`; invalid `focusMin` on update; `uid` ≠ owner; other-user create/read/delete; anon read | `weekStart`/`density` enums and every range endpoint are static-only |
+| `subjects/{id}` | Owner CRUD by `userId`; `id`/`userId`/`createdAtMs`/`createdAt` immutable | owner `create`/`get`/`update`(mark)/`delete` | forged `userId` create; `id` ≠ doc id; `mark:1001`; `weekly:169`; `userId` change; `id` change; `createdAtMs` change; other-user read/update/delete; anon read | string-length bounds (`name` 60, `code` 20, `teacher` 50) static-only |
+| `tasks/{id}` | Owner CRUD by `userId`; born neutral; `rewarded`/`created`/`createdAt(AtMs)` immutable | owner neutral `create`; `get`; completion (`done` + `doneAt`) update | create `done:true`; create `rewarded:true`; `id` ≠ doc id; `importance:4`; `est:0`; 1001-char notes; `rewarded` flip; `userId` change; other-user read/update/delete; forged-owner create | `due`/`created`/`subjectId` bounds and the `done`↔`doneAt` mismatch on create are static-only |
+| `exams/{id}` | Owner CRUD; topics validated (≤40) | owner `create`/`get`/`update`/`delete` | forged `userId`; `id` mismatch; 101-char title; empty `date`; topic with an extra key; 41 topics; `userId` change; `createdAt` change; other-user read/update/delete | 40-topic boundary positive case; per-topic 120-char bound |
+| `events/{id}` | Owner CRUD; closed `type` enum | owner `create`/`get`/`update`(type `lab`)/`delete` | forged `userId`; `type:'party'`; 101-char title; `userId` change; `createdAt` change; `type:'party'` on update; other-user read/update/delete | `time`/`end`/`subjectId` bounds |
+| `dailyGoals/{id}` | Owner CRUD | owner `create`/`get`/`update`(done)/`delete` | forged `userId`; `id` mismatch; empty text; 101-char text; `userId` change; `createdAt` change; other-user read/update; anon read/create | `date` bounds |
+| `focusSessions`, `focusLocks`, `schedules`, `uploadedDocuments`, `aiConversations`, `coinTransactions` | Owner read by `userId`; all writes server-only | owner `get` on each collection | other-user `get`, anon `get`, and owner `update`/`create`/`delete` on each | — (writes intentionally impossible for clients) |
+| `activeTimers/{uid}` | Owner read keyed by doc id; writes server-only | owner `get` | other-user `get`; anon `get`; owner `update`/`set`/`delete` | — |
+| `friendships/{pairId}` | Requester, addressee or `userIds` member reads; writes server-only | requester `get`; addressee `get`; `userIds`-member `get` | unrelated signed-in `get` (both shapes); anon `get`; requester accepts (`update`); client `create`; `delete` | — |
+| `studyRooms/{roomId}` | Any authenticated user reads `status=='open'`; host always; writes server-only | non-host `get` of an open room; host `get` of a closed room | non-host `get` of a closed room; anon `get`; host `update`/`create`/`delete` | room with `hostId` but missing/null `status` not exercised |
+| `roomParticipants/{id}` | Any authenticated user reads; writes server-only | signed-in `get` | anon `get`; `update` (score tampering); `create` | — |
+| `roomQuizzes/{id}` (+ `/answers/{id}`) | Fully closed: the docs hold `questions[].correct` | none, by design | host `get` quiz; anon `get` quiz; host `get` answer; host `set` quiz; host `set` answer; host `delete` quiz | — |
+| `storeItems/{id}` | Any authenticated user reads; writes server-only | signed-in `get` | anon `get`; `update`; `create`; `delete` | — |
+| `userInventory/{id}` | Owner read via `userId` **or** `uid`; writes server-only | owner `get` (both ownership shapes) | other-user `get` (both shapes); anon `get`; owner `update`/`create`/`delete` | — |
+| `agentRuns` (+`/steps`), `agentApprovals`, `agentConversations` (+`/messages`), `agentMemories`, `agentIntegrations`, `agentUsage` | Closed to every browser client | none, by design | owner and anon `get`/`set` on each; subcollection reads/writes on `steps` and `messages` | `agentUsage` has no `match` block at all — its denial is executed through the default fallback, which is the behaviour being claimed |
+| *(undeclared)* | Default deny fallback | none | signed-in `get`/`set`/`update`/`delete` and anon `get` on three arbitrary collection names | — |
 
-The denial output in the emulator log confirms the rules (not a network error) produced them, e.g. `false for 'create' @ L666/L680`, `evaluation error at L519:24 for 'update'`.
+### 4.3 What is still *not* proven by execution
+
+- **Query/list operations.** Every case above is a single-document `get` or write. Collection queries (for example `where('userId','==',uid)` or an unconstrained `collection('users')` read) are evaluated differently by rules and are only reasoned about statically.
+- **Validation endpoints.** For each length/range validator only representative values were used, not both endpoints of every bound.
+- **Admin SDK writes.** Rules tests only prove that clients are refused; the server's ability to write server-owned documents is proven separately by the agent-core emulator tests and the live E2E, not here.
+- **No custom claims/roles.** The rules use none, so none are tested.
 
 ---
 
@@ -211,7 +250,7 @@ Unchanged architecture: session lifecycle only. `POST /api/voice/session` mints 
 
 ## 10. Remaining blockers
 
-1. ~~Firestore emulator + rules tests — no JDK~~ — **resolved**: JDK 21 installed, 14/14 executed and passing.
+1. ~~Firestore emulator + rules tests — no JDK~~ — **resolved**: JDK 21 installed; the suite grew to 30/30 (19 rules tests across every declared collection) and all pass. Single-document rules coverage is complete per the matrix in §4.2; query/list rules remain static-only (§4.3).
 2. **Composio live** — no `COMPOSIO_API_KEY`, no `COMPOSIO_AUTH_CONFIG_*`.
 3. **Voice** — not implemented; needs a `ws` dependency, a Live-capable key and a billing decision.
 4. **Browser automation** — this host's preview bridge does not deliver mouse input, so click-driven UI paths stay unverified without a Playwright install (not present).

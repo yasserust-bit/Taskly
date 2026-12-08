@@ -72,11 +72,18 @@ None open. One high-severity defect was **found and fixed in this phase**:
 | No cross-user run/approval read | Live E2E `cross_user_access_is_refused` |
 | No cross-user write | Live E2E (both uids) + mocked write-tool tests per tool |
 | No cross-user usage/memory aggregation | Mocked store tests (UID_A vs UID_B) |
-| Agent collections closed to browser clients | Static rules inspection **and** emulator rules execution (3/3 pass: owner and anonymous denied on every agent collection, forged-owner create denied, cross-user task access denied) |
+| Agent collections closed to browser clients | Static rules inspection **and** emulator rules execution (owner and anonymous denied on every agent collection, including `steps` and `messages`; `agentUsage` denied through the default fallback) |
+| Collection-level ownership | Emulator rules execution, 19/19 passing: owner-scoped CRUD for `subjects`, `tasks`, `dailyGoals`, `exams`, `events`, `userSettings`; owner-only reads for `users`, `usersPublic`, server-owned collections, `activeTimers`, `friendships`, `userInventory`; host/`status=='open'` scoping for `studyRooms` and `roomParticipants`; `storeItems` signed-in read-only; `roomQuizzes` and `/answers` denied entirely |
+| Forged and immutable fields | Emulator rules execution: forged `userId` create denied on `subjects`, `tasks`, `dailyGoals`, `exams`, `events`; `userId`/`id`/`createdAt`/`createdAtMs` rewrites denied; `coins`/`level`/`email`/`uid` writes on `users` denied; `rewarded` flip and `done`-on-create denied; client writes to `userInventory`, `storeItems`, `friendships`, `studyRooms`, `activeTimers`, `roomParticipants` and the server-owned collections denied |
+| Anonymous access | Emulator rules execution: anonymous reads denied on every collection above; anonymous writes denied on `roomQuizzes`, undeclared collections and `dailyGoals` |
+| Undeclared collections | Emulator rules execution: signed-in and anonymous read/write denied on three arbitrary collection names via the default fallback |
 
 ## 6. What this review does not cover
 
-- Firestore rules are proven by execution only for the cases in `tests/emulator/rules.emulator.test.js` (agent collections denied, task ownership, forged owner). Rules for `users`, `userSettings`, `exams`, `events`, rooms, quizzes and the store catalog are still covered by static inspection alone; there is no negative test for each of them.
+- Firestore rules are proven by execution for the cases enumerated in `tests/emulator/rules.emulator.test.js` and `tests/emulator/rules-collections.emulator.test.js` (19 tests, 19 passing). Every collection and subcollection declared in `firestore.rules` has at least one executed allowed case and one executed denied case, with the exceptions listed below. This is **not** complete rules coverage: `docs/PHASE_3B_3_VERIFICATION.md` §4.3 lists the gaps.
+- **Query/list rules are not executed.** All tested operations are single-document reads and writes. Collection queries (`where(…)`, unconstrained collection reads) are evaluated by a different rules path and remain static-only.
+- **Validation bounds are sampled, not exhaustive.** Each length/range validator was exercised with representative values (e.g. 101-char title, 41 topics, `importance:4`), not with every boundary on both sides.
+- **Admin SDK write paths are out of scope here.** Rules tests prove clients are refused; they do not prove server-side writes, which are covered by the agent-core emulator tests and the live E2E.
 - Composio's real authorization behaviour (token scope, revocation semantics) is unverified.
 - Voice has no attack surface yet: no audio ingest exists.
 - No penetration testing, fuzzing or load testing was performed.

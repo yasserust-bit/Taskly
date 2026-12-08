@@ -25,8 +25,11 @@ test.before(async () => {
   assertFails = rules.assertFails;
   assertSucceeds = rules.assertSucceeds;
   const [host, port] = emulatorHost().split(':');
+  // A dedicated emulator namespace: test files run as separate parallel
+  // processes, and each file clears Firestore in beforeEach, so sharing one
+  // project id would let one file delete another file's seeded documents.
   env = await rules.initializeTestEnvironment({
-    projectId: process.env.GCLOUD_PROJECT || 'demo-taskly-e2e',
+    projectId: `${process.env.GCLOUD_PROJECT || 'demo-taskly-e2e'}-rules`,
     firestore: { host, port: Number(port), rules: readRules() }
   });
 });
@@ -65,6 +68,11 @@ test('tasks are readable only by their owner', { skip }, async () => {
   await assertFails(other.collection('tasks').doc('task-a').get());
   await assertFails(other.collection('tasks').doc('task-a').update({ title: 'مسروق' }));
   await assertFails(other.collection('tasks').doc('task-a').delete());
+
+  // The owner cannot flip the reward flag or move the task's createdAt either:
+  // both are server/immutable fields, not user preferences.
+  await assertFails(owner.collection('tasks').doc('task-a').update({ rewarded: true }));
+  await assertFails(owner.collection('tasks').doc('task-a').update({ userId: 'user-b' }));
 });
 
 test('a user cannot create a document owned by someone else', { skip }, async () => {
