@@ -16,7 +16,7 @@
 
 const crypto = require('node:crypto');
 const { AgentError } = require('./errors');
-const { executePlan, RUN_STATUS, STEP_STATUS } = require('./executor');
+const { executePlan, runWithTimeout, RUN_STATUS, STEP_STATUS } = require('./executor');
 const { sha256Hex } = require('./util');
 
 function createAgentService({ registry, planner, runStore, approvals = null, clock = Date, verify = true } = {}) {
@@ -142,6 +142,90 @@ function createAgentService({ registry, planner, runStore, approvals = null, clo
       });
 
       return { run, duplicate: false };
+    },
+
+    /**
+     * Execute one registry tool directly (voice function calling). Read tools
+     * run immediately; write tools go through the same stored-run approval flow
+     * as chat plans, so nothing is written without an explicit approval token.
+     */
+    async callTool({ uid, toolId, args = {} }) {
+      if (!uid) throw new AgentError('AGENT_INVALID_REQUEST', 'غياب هوية المستخدم الموثوقة.');
+      const id = String(toolId || '').trim();
+      const tool = registry.get(id);
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+      const checked = registry.validateCall({ toolId: id, args: safeArgs, allowWrite: registry.writeExecutionEnabled });
+      if (tool.scope === 'read') {
+        const output = await runWithTimeout(
+          signal => checked.tool.handler(checked.args, { uid, runId: null, stepId: 'tool', signal, clock }),
+          checked.tool.timeoutMs
+        );
+        const verification = await (require('./verifier').verifyStep)({
+          tool: checked.tool, args: checked.args, output, ctx: { uid, runId: null, stepId: 'tool' }
+        });
+        return {
+          status: verification.verified ? 'succeeded' : 'verification_failed',
+          toolId: id, toolName: checked.tool.name, output, verification
+        };
+      }
+      const step = {
+        stepId: 's1',
+        toolId: id,
+        arguments: checked.args,
+        explanation: checked.tool.name || id,
+        expectedResult: 'تنفيذ الأداة بعد الموافقة',
+        dependencies: []
+      };
+      const plan = { summary: checked.tool.name || id, steps: [step] };
+      const planHash = require('./planner').planFingerprint(plan.steps);
+      const runId = deriveRunId(uid);
+      const createdAtMs = clock.now();
+      await runStore.createRun({
+        runId,
+        userId: uid,
+        status: RUN_STATUS.RUNNING,
+        request: `voice:${id}`,
+        idempotencyKey: null,
+        createdAtMs,
+        createdAt: new Date(createdAtMs).toISOString(),
+        completedAtMs: null,
+        completedAt: null,
+        plan: { summary: plan.summary, steps: plan.steps, repaired: false, usage: null },
+        planHash,
+        provider: 'voice-live',
+        stepCount: 1,
+        errorCount: 0,
+        verificationFailures: 0,
+        error: null
+      });
+      const result = await executePlan({
+        runId, uid, plan: { ...plan, planHash }, registry, runStore, verify: true, clock, approvals, approvalTokens: null
+      });
+      const completedAtMs = result.completedAtMs;
+      await runStore.updateRun(runId, uid, {
+        status: result.status,
+        completedAtMs,
+        completedAt: new Date(completedAtMs).toISOString(),
+        stepCount: result.stepCount,
+        succeededCount: result.succeededCount,
+        errorCount: result.errorCount,
+        verificationFailures: result.verificationFailures,
+        counts: result.counts
+      });
+      const rec = (result.steps || [])[0] || null;
+      return {
+        status: result.status,
+        runId,
+        stepId: step.stepId,
+        toolId: id,
+        toolName: checked.tool.name,
+        explanation: checked.tool.name || id,
+        requiresApproval: checked.tool.requiresApproval,
+        arguments: checked.args,
+        output: rec ? rec.output : null,
+        verification: rec ? rec.verification : null,
+        error: rec ? rec.error : null
+      };
     },
 
     async getRun({ uid, runId }) {

@@ -1,0 +1,59 @@
+/* ============================================================
+   Taskly · auth gate
+   ============================================================ */
+/* Spinner shown while the Google round-trip result is read. */
+.auth-spin{width:32px;height:32px;margin:20px auto 0;border-radius:50%;border:3px solid rgb(var(--muted-rgb) / .22);border-top-color:var(--violet);animation:authSpin .8s linear infinite}
+@keyframes authSpin{to{transform:rotate(360deg)}}
+
+/* logged out: one full screen, the page itself never scrolls */
+body.auth-mode{overflow:hidden;height:100dvh}
+body.auth-mode #root{height:100dvh;overflow:hidden}
+body.auth-mode .auth-wrap{height:100dvh;min-height:0;overflow:auto}
+
+.auth-wrap{
+  min-height:100vh;min-height:100dvh;
+  display:grid;place-items:center;padding:26px;
+  background:
+    radial-gradient(720px 420px at 78% 8%,rgb(var(--accent-rgb) / .34),transparent 62%),
+    radial-gradient(620px 380px at 14% 90%,rgb(var(--accent3-rgb) / .16),transparent 64%),
+    linear-gradient(180deg,var(--bg),var(--card));
+}
+.auth-card{
+  width:min(430px,100%);
+  background:linear-gradient(170deg,rgb(var(--surface-rgb) / .94),rgb(var(--card-rgb) / .98));
+  border:1px solid var(--line-2);
+  border-radius:26px;padding:30px;
+  box-shadow:var(--shadow-lg);
+  position:relative;overflow:hidden;
+}
+.auth-card::before{
+  content:"";position:absolute;inset:0;
+  background:radial-gradient(320px 180px at 88% -10%,rgb(var(--accent-rgb) / .28),transparent 70%);
+  pointer-events:none;
+}
+.auth-head{display:flex;align-items:center;gap:12px;margin-bottom:22px;position:relative}
+.auth-head i{
+  width:40px;height:40px;border-radius:13px;background:var(--grad-purple);
+  display:grid;place-items:center;font-style:normal;
+  box-shadow:0 16px 36px -16px rgb(var(--accent-rgb) / 1);
+}
+.auth-head i svg{width:19px;height:19px;color:#fff}
+.auth-head h1{font-size:21px;font-weight:700}
+.auth-head p{font-size:11.5px;color:var(--muted)}
+.auth-card .seg{display:flex;width:100%;margin-bottom:18px}
+.auth-card .seg button{flex:1;font-size:12.5px;padding:8px 6px}
+.auth-card .btn.primary{padding:11px 16px;border-radius:12px;font-weight:600}
+.auth-card .fg2 input,.auth-card .fg2 select{border-radius:12px}
+.auth-card .chk{font-size:12.5px;color:var(--muted)}
+.auth-alt{position:relative;display:flex;justify-content:center;margin-bottom:12px}
+.google-btn{width:100%;justify-content:center;gap:9px;background:rgba(248,250,252,.06);border-color:var(--line-2)}
+.google-btn:hover{background:rgba(248,250,252,.1)}
+.google-btn svg{width:17px;height:17px}
+.google-btn .g-wrap{width:20px;height:20px;border-radius:50%;background:#fff;display:grid;place-items:center;flex:none}
+.google-btn .g-wrap svg{width:13px;height:13px;color:#111}
+.auth-or{display:flex;align-items:center;gap:10px;margin:6px 0 16px;color:var(--muted);font-size:11.5px}
+.auth-or::before,.auth-or::after{content:"";height:1px;flex:1;background:var(--line)}
+@media (max-width:420px){
+  .auth-card{padding:22px;border-radius:22px}
+  .auth-head h1{font-size:19px}
+}

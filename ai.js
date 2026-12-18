@@ -54,11 +54,21 @@ function httpJson(url, options = {}, body = null) {
         try {
           const json = JSON.parse(data);
           if (res.statusCode >= 400) {
-            return reject(new Error(json?.error?.message || `HTTP ${res.statusCode}`));
+            const detail = json?.error?.message || json?.message || json?.error || '';
+            const text = typeof detail === 'string' ? detail : JSON.stringify(detail);
+            const err = new Error(text ? `HTTP ${res.statusCode}: ${text}` : `HTTP ${res.statusCode}`);
+            err.status = res.statusCode;
+            err.body = scrubSecrets(String(data)).slice(0, 400);
+            return reject(err);
           }
           resolve(json);
         } catch {
-          if (res.statusCode >= 400) return reject(new Error(`HTTP ${res.statusCode}`));
+          if (res.statusCode >= 400) {
+            const err = new Error(`HTTP ${res.statusCode}`);
+            err.status = res.statusCode;
+            err.body = scrubSecrets(String(data)).slice(0, 400);
+            return reject(err);
+          }
           resolve({ raw: data });
         }
       });
@@ -70,13 +80,13 @@ function httpJson(url, options = {}, body = null) {
   });
 }
 
-async function callGemini(key, systemPrompt, messages, jsonMode) {
+async function callGemini(key, systemPrompt, messages, jsonMode, modelOverride) {
   // The API key travels in a header, never in the query string, so it cannot leak
   // through proxy/access logs, URLs in error messages, or referrer data.
   // gemini-2.5-flash was retired from the Gemini Developer API (routing away since
   // 2026-12-01). gemini-3.5-flash-lite is the current stable, low-latency model;
   // set GEMINI_MODEL to override (e.g. gemini-3.8-flash when it is not overloaded).
-  const model = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+  const model = (modelOverride || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   const contents = messages.map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
@@ -106,6 +116,40 @@ async function callGemini(key, systemPrompt, messages, jsonMode) {
     }
     : null;
   return { provider: 'gemini', text: res?.candidates?.[0]?.content?.parts?.[0]?.text || '', usage };
+}
+
+const RETRY_STATUS = new Set([429, 500, 502, 503, 504]);
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Gemini answers "503 high demand" for short spikes. One retry on the same
+ * model, then the fallback models, keeps a single spike from failing every
+ * message in the app.
+ */
+async function callGeminiResilient(key, systemPrompt, messages, jsonMode) {
+  const primary = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+  const fallbacks = String(process.env.GEMINI_MODEL_FALLBACK || 'gemini-3.8-flash')
+    .split(',').map((s) => s.trim()).filter(Boolean);
+  const models = [...new Set([primary, ...fallbacks])];
+  let lastErr = null;
+  for (const model of models) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        return await callGemini(key, systemPrompt, messages, jsonMode, model);
+      } catch (err) {
+        lastErr = err;
+        if (!RETRY_STATUS.has(Number(err && err.status))) throw err;
+        if (attempt === 2) break;
+        console.warn(`[ai] Gemini مشغول (HTTP ${err.status}) على ${model} — محاولة تانية بعد لحظة.`);
+        await sleep(900);
+      }
+    }
+    if (models.length > 1) console.warn(`[ai] Gemini: تحويل من ${model} للموديل اللي بعده.`);
+  }
+  throw lastErr;
 }
 
 async function callOpenAI(key, systemPrompt, messages, jsonMode) {
@@ -165,18 +209,54 @@ async function callLLM(systemPrompt, userPromptOrMessages, jsonMode = false, pre
   if (preferredProvider && preferredProvider !== 'auto') order.push(preferredProvider);
   ['gemini', 'openai', 'claude'].forEach(p => { if (!order.includes(p)) order.push(p); });
 
+  const NOTE = { gemini: 'Gemini', openai: 'OpenAI', claude: 'Claude' };
+  const available = order.filter(p => (p === 'gemini' && cfg.geminiKey) || (p === 'openai' && cfg.openaiKey) || (p === 'claude' && cfg.anthropicKey));
+
+  if (!available.length) {
+    const err = new Error('مفيش مفتاح ذكاء اصطناعي متاح (GEMINI_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY).');
+    err.code = 'AI_NO_PROVIDER';
+    console.error('[ai] ' + err.message);
+    throw err;
+  }
+
   let lastError = null;
-  for (const p of order) {
+  const failures = [];
+  // Deterministic: the fixed order above, first key that is set and answers wins.
+  for (const p of available) {
     try {
-      if (p === 'gemini' && cfg.geminiKey) return await callGemini(cfg.geminiKey, systemPrompt, messages, jsonMode);
-      if (p === 'openai' && cfg.openaiKey) return await callOpenAI(cfg.openaiKey, systemPrompt, messages, jsonMode);
-      if (p === 'claude' && cfg.anthropicKey) return await callClaude(cfg.anthropicKey, systemPrompt, messages);
+      let out = null;
+      if (p === 'gemini') out = await callGeminiResilient(cfg.geminiKey, systemPrompt, messages, jsonMode);
+      else if (p === 'openai') out = await callOpenAI(cfg.openaiKey, systemPrompt, messages, jsonMode);
+      else if (p === 'claude') out = await callClaude(cfg.anthropicKey, systemPrompt, messages);
+      if (out && String(out.text || '').trim()) {
+        if (failures.length) console.info('[ai] مزود الذكاء الاصطناعي المستخدم: ' + NOTE[p] + ' (بعد فشل ' + failures.map(f => f.provider).join(', ') + ')');
+        return out;
+      }
+      const err = new Error('رد فارغ من المزود');
+      err.status = 200;
+      throw err;
     } catch (err) {
       lastError = err;
-      console.warn(`[ai] Provider ${p} failed:`, scrubSecrets(err.message));
+      const statusNum = err && err.status ? Number(err.status) : null;
+      const status = statusNum ? 'HTTP ' + statusNum : '(بدون حالة HTTP)';
+      const message = scrubSecrets(err && err.message).slice(0, 300);
+      failures.push({ provider: p, status: statusNum, message });
+      console.warn('[ai] فشل مزود ' + NOTE[p] + ': ' + status + ' — ' + message);
+      if (err && err.body) console.warn('[ai] رد ' + NOTE[p] + ': ' + err.body);
+      if (statusNum === 404) console.error('[ai] ' + NOTE[p] + ': الموديل غير موجود أو مش متاح للمفتاح ده. راجع اسم الموديل في .env');
     }
   }
-  if (lastError) throw lastError;
+  if (lastError) {
+    // The primary provider (the first one tried) owns the reason the person
+    // sees; the rest travel along for the console and the server log.
+    const primary = failures[0];
+    const err = new Error(primary ? primary.message : lastError.message);
+    err.status = primary ? primary.status : null;
+    err.provider = primary ? primary.provider : '';
+    err.failures = failures;
+    console.error('[ai] كل مزودي الذكاء الاصطناعي فشلوا: ' + failures.map(f => f.provider + ' HTTP ' + f.status).join(' | '));
+    throw err;
+  }
   return null;
 }
 
@@ -556,7 +636,21 @@ async function generateSchedule({
   return { provider, explanation, priorities: candidates, schedule };
 }
 
+/** One startup line: which providers are set and in which order they are tried. */
+function logProviderChoice() {
+  const list = getAvailableProviders();
+  if (!list.length) {
+    console.warn('[ai] مفيش مفاتيح مزودين في .env: الأجوبة هتكون من الوضع المدمج.');
+    return list;
+  }
+  console.log('[ai] ترتيب مزودي الذكاء الاصطناعي: ' + list.join(' → ') + ' (الأول الشغال هو اللي يرد)');
+  const keys = ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY'].filter(k => String(process.env[k] || '').trim());
+  console.log('[ai] مفاتيح موجودة: ' + keys.join(', '));
+  return list;
+}
+
 module.exports = {
+  logProviderChoice,
   getAiConfig,
   getAvailableProviders,
   httpJson,

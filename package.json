@@ -2,10 +2,15 @@
   "name": "taskly",
   "version": "3.0.0",
   "description": "Taskly - Full-stack student productivity & social learning platform with Firebase Auth, Cloud Firestore, server-side coin economy, WebRTC study rooms, and multi-provider AI agents",
-  "main": "server.js",
+  "main": "electron/main.js",
+  "author": "Taskly",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "desktop": "electron .",
+    "desktop:kiosk": "electron . --kiosk",
+    "build:desktop": "node scripts/build-icon.js && electron-builder --win",
+    "desktop:icon": "node scripts/build-icon.js",
     "test": "node --test tests/agent/*.test.js",
     "test:agent": "node --test tests/agent/*.test.js",
     "test:agent:phase3a": "node --test tests/agent/approvals.test.js tests/agent/executor.test.js tests/agent/planner.test.js tests/agent/service.test.js tests/agent/tool-registry.test.js",
@@ -27,6 +32,55 @@
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^6.0.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "firebase-tools": "^15.38.1"
+  },
+  "build": {
+    "appId": "com.taskly.desktop",
+    "productName": "Taskly",
+    "asar": true,
+    "directories": {
+      "output": "dist-electron",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "server.js",
+      "ai.js",
+      "firebase-admin.js",
+      "firestore.js",
+      "pdf.js",
+      "ws-firebase.js",
+      "src/**/*",
+      "public/**/*",
+      "package.json",
+      "!**/.env",
+      "!**/.env.*",
+      "!**/*.map"
+    ],
+    "extraResources": [
+      { "from": "build/icon.ico", "to": "icon.ico" },
+      { "from": ".env.example", "to": "env.example" }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Taskly",
+      "artifactName": "Taskly-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Taskly-${version}-portable.${ext}"
+    }
   }
 }

@@ -62,6 +62,37 @@ function buildWriteTools({ dataSource, clock = Date }) {
       }
     },
     {
+      id: 'create_subject',
+      name: 'إنشاء مادة',
+      description: 'ينشئ مادة دراسية جديدة للطالب. كتابة — تتطلب موافقة صريحة.',
+      scope: 'write', requiresApproval: true, permissions: ['write:subjects'], timeoutMs: 8000,
+      inputSchema: {
+        type: 'object', additionalProperties: false, required: ['name'],
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 60 },
+          code: { type: 'string', maxLength: 20 },
+          teacher: { type: 'string', maxLength: 50 },
+          weekly: { type: 'integer', minimum: 0, maximum: 40 },
+          isHeavy: { type: 'boolean' }
+        }
+      },
+      outputSchema: {
+        type: 'object', additionalProperties: false, required: ['id', 'name'],
+        properties: { id: { type: 'string', maxLength: 64 }, name: { type: 'string', maxLength: 60 } }
+      },
+      async handler(args, ctx) {
+        const doc = await dataSource.createSubject(ctx.uid, {
+          name: args.name, code: args.code, teacher: args.teacher, weekly: args.weekly, isHeavy: args.isHeavy
+        });
+        return { id: doc.id, name: doc.name };
+      },
+      async verify(args, output, ctx) {
+        const list = await dataSource.getSubjects(ctx.uid);
+        const found = list.find(s => s.id === output.id);
+        return { verified: Boolean(found && found.name === args.name), checks: [{ name: 'subject_exists_after_write', ok: Boolean(found) }] };
+      }
+    },
+    {
       id: 'update_task',
       name: 'تحديث مهمة',
       description: 'يحدّث حقول مهمة موجودة. كتابة — تتطلب موافقة صريحة.',

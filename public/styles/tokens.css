@@ -1,0 +1,173 @@
+/* ============================================================
+   Taskly · design tokens
+   The six palettes live here and nowhere else. A palette only
+   overrides the eight base colours (as RGB triplets). The derived
+   colours are declared for the root AND for any element that
+   carries a palette, so the theme previews recompute from their
+   own triplets instead of inheriting the page colours.
+   ============================================================ */
+:root{
+  /* ---- الليل (default, the original look) ---- */
+  --bg-rgb:5 8 22;
+  --surface-rgb:17 24 39;
+  --card-rgb:11 16 36;
+  --accent-rgb:124 58 237;
+  --accent2-rgb:168 85 247;
+  --accent3-rgb:34 211 238;
+  --text-rgb:248 250 252;
+  --muted-rgb:148 163 184;
+
+  --success:#22C55E;
+
+  /* Radius + shadow */
+  --r-xl:26px;
+  --r:20px;
+  --r-sm:14px;
+  --r-xs:10px;
+
+  /* Spacing */
+  --pad:22px;
+  --gap:18px;
+  --side-w:276px;
+
+  /* Type */
+  --font:'IBM Plex Sans Arabic',system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;
+  --display:'Bricolage Grotesque','IBM Plex Sans Arabic',system-ui,sans-serif;
+
+  --ease:cubic-bezier(.22,.8,.24,1);
+  color-scheme:dark;
+}
+
+/* ---- المحيط ---- */
+[data-theme="ocean"]{
+  --bg-rgb:3 18 26;
+  --surface-rgb:6 36 49;
+  --card-rgb:8 32 44;
+  --accent-rgb:8 145 178;
+  --accent2-rgb:34 211 238;
+  --accent3-rgb:56 189 248;
+  --text-rgb:236 254 255;
+  --muted-rgb:125 168 184;
+}
+
+/* ---- الشفق ---- */
+[data-theme="dawn"]{
+  --bg-rgb:18 4 15;
+  --surface-rgb:36 10 30;
+  --card-rgb:28 8 24;
+  --accent-rgb:219 39 119;
+  --accent2-rgb:244 114 182;
+  --accent3-rgb:168 85 247;
+  --text-rgb:255 241 247;
+  --muted-rgb:185 138 163;
+}
+
+/* ---- الغابة ---- */
+[data-theme="forest"]{
+  --bg-rgb:4 18 12;
+  --surface-rgb:10 33 23;
+  --card-rgb:7 26 18;
+  --accent-rgb:5 150 105;
+  --accent2-rgb:52 211 153;
+  --accent3-rgb:163 230 53;
+  --text-rgb:236 253 245;
+  --muted-rgb:127 174 154;
+}
+
+/* ---- الشمس ---- */
+[data-theme="sun"]{
+  --bg-rgb:20 12 2;
+  --surface-rgb:37 21 5;
+  --card-rgb:27 16 4;
+  --accent-rgb:234 88 12;
+  --accent2-rgb:251 191 36;
+  --accent3-rgb:245 158 11;
+  --text-rgb:255 247 237;
+  --muted-rgb:185 155 132;
+}
+
+/* ---- الفحم ---- */
+[data-theme="coal"]{
+  --bg-rgb:10 10 11;
+  --surface-rgb:23 23 26;
+  --card-rgb:16 16 18;
+  --accent-rgb:161 161 170;
+  --accent2-rgb:228 228 231;
+  --accent3-rgb:113 113 122;
+  --text-rgb:250 250 250;
+  --muted-rgb:138 138 147;
+}
+
+/* ---- الليل: explicit block so a preview card can carry it too ---- */
+[data-theme="night"]{
+  --bg-rgb:5 8 22;
+  --surface-rgb:17 24 39;
+  --card-rgb:11 16 36;
+  --accent-rgb:124 58 237;
+  --accent2-rgb:168 85 247;
+  --accent3-rgb:34 211 238;
+  --text-rgb:248 250 252;
+  --muted-rgb:148 163 184;
+}
+
+/* ------------------------------------------------------------
+   Derived colours. The selector covers the root and every
+   element that carries a palette, so var() resolves against
+   that element's own triplets.
+   ------------------------------------------------------------ */
+:root,[data-theme]{
+  --bg:rgb(var(--bg-rgb));
+  --surface:rgb(var(--surface-rgb));
+  --card:rgb(var(--card-rgb));
+  --accent:rgb(var(--accent-rgb));
+  --accent2:rgb(var(--accent2-rgb));
+  --accent3:rgb(var(--accent3-rgb));
+  --text:rgb(var(--text-rgb));
+  --muted:rgb(var(--muted-rgb));
+
+  /* Legacy names: the stylesheets use these everywhere. */
+  --purple:var(--accent);
+  --violet:var(--accent2);
+  --cyan:var(--accent3);
+  --blue:var(--accent3);
+  --bg-2:var(--card);
+  --soft:var(--surface);
+
+  /* Derived surfaces */
+  --card-2:color-mix(in srgb,var(--card) 86%,var(--surface));
+  --card-3:color-mix(in srgb,var(--card) 66%,var(--surface));
+  --line:rgb(var(--muted-rgb) / .14);
+  --line-2:rgb(var(--muted-rgb) / .28);
+  --glass:rgb(var(--surface-rgb) / .62);
+  --glass-2:rgb(var(--card-rgb) / .78);
+  --glow-purple:0 18px 60px -22px rgb(var(--accent-rgb) / .75);
+  --glow-cyan:0 18px 60px -24px rgb(var(--accent3-rgb) / .55);
+
+  /* Gradients */
+  --grad-brand:linear-gradient(135deg,var(--accent) 0%,var(--accent2) 48%,var(--accent3) 100%);
+  --grad-purple:linear-gradient(140deg,var(--accent),color-mix(in srgb,var(--accent) 52%,#000));
+  --grad-soft:linear-gradient(160deg,rgb(var(--accent-rgb) / .20),rgb(var(--accent3-rgb) / .07));
+  --grad-panel:linear-gradient(165deg,rgb(var(--surface-rgb) / .92),rgb(var(--card-rgb) / .94));
+  --grad-hero:
+    radial-gradient(1100px 620px at 50% -6%,rgb(var(--accent-rgb) / .38),transparent 62%),
+    radial-gradient(760px 460px at 84% 26%,rgb(var(--accent3-rgb) / .20),transparent 64%),
+    radial-gradient(620px 420px at 12% 62%,rgb(var(--accent2-rgb) / .14),transparent 66%),
+    linear-gradient(180deg,var(--bg) 0%,color-mix(in srgb,var(--bg) 82%,var(--card)) 58%,var(--card) 100%);
+
+  /* Shadow + focus ring */
+  --shadow:0 18px 50px -30px rgb(var(--bg-rgb) / .95);
+  --shadow-lg:0 36px 90px -40px rgb(var(--bg-rgb));
+  --ring:0 0 0 1px rgb(var(--accent2-rgb) / .28),0 0 0 5px rgb(var(--accent-rgb) / .16);
+
+  /* Legacy aliases */
+  --ink:var(--text);
+  --ink-2:var(--muted);
+  --ink-3:color-mix(in srgb,var(--muted) 74%,var(--bg));
+  --inv:var(--bg);
+}
+
+:root[data-density="compact"]{--pad:16px;--r:16px;--r-sm:12px;--gap:14px}
+
+@media (prefers-reduced-motion:reduce){
+  :root{--ease:linear}
+}

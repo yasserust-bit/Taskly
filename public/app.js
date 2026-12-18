@@ -61,22 +61,39 @@ const IC = {
   skip: '<path d="M5 4l10 8-10 8zM19 4v16"/>',
   reset: '<path d="M4 12a8 8 0 108-8H7M7 1v6H1" transform="translate(2 1)"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0014 0M12 17v5M8 22h8"/>',
-  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>'
+  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  bell: '<path d="M18 8a6 6 0 10-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M10.5 21a2 2 0 003 0"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  chevD: '<path d="M6 9l6 6 6-6"/>',
+  check: '<path d="M20 6L9 17l-5-5"/>',
+  coin: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M9.5 9.5h5M9.5 14.5h5"/>',
+  trophy: '<path d="M8 4h8v5a4 4 0 11-8 0z"/><path d="M8 6H5v2a3 3 0 003 3M16 6h3v2a3 3 0 01-3 3"/><path d="M12 13v4M9 21h6"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  sparkle: '<path d="M12 3l2 5.5 5.5 2-5.5 2L12 18l-2-5.5L4.5 10.5 10 8.5z"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  hand: '<path d="M9 11V5a1.5 1.5 0 013 0v6M12 11V4.5a1.5 1.5 0 013 0V11M15 11V6.5a1.5 1.5 0 013 0V15a6 6 0 01-6 6h-1a5 5 0 01-5-5v-3a1.5 1.5 0 013 0"/>',
+  micOff: '<path d="M9 9v3a3 3 0 004.5 2.6M15 10V5a3 3 0 00-5.6-1.5"/><path d="M5 10a7 7 0 0010.6 6M12 17v5M8 22h8M4 4l16 16"/>',
+  volume: '<path d="M4 9h3l4-4v14l-4-4H4z"/><path d="M16 8.5a5 5 0 010 7"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 115 0c0 1.5-2.5 2-2.5 3.5M12 17h.01"/>',
+  alert: '<path d="M12 3l9 17H3z"/><path d="M12 9v5M12 17h.01"/>',
+  bolt: '<path d="M13 2L4 14h6l-1 8 9-12h-6z"/>',
+  markCircle: '<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>',
+  markSquare: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
+  markTriangle: '<path d="M12 5l8 14H4z" fill="currentColor" stroke="none"/>',
+  markDiamond: '<path d="M12 4l8 8-8 8-8-8z" fill="currentColor" stroke="none"/>',
+  markRing: '<circle cx="12" cy="12" r="7"/>',
+  markSquareO: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
+  markTriangleO: '<path d="M12 6l7 12H5z"/>',
+  markDiamondO: '<path d="M12 5l7 7-7 7-7-7z"/>',
+  markStar: '<path d="M12 4l2.5 5.2 5.5.8-4 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4-3.9 5.5-.8z"/>',
+  markSpark: '<path d="M12 3v6M12 15v6M3 12h6M15 12h6"/>'
 };
 const icon = (n, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" ${extra} aria-hidden="true">${IC[n] || ''}</svg>`;
-const MARKS = ['●', '■', '▲', '◆', '○', '□', '△', '◇', '★', '✦'];
-const SKIN_EMOJI = {
-  'skin-default': '🎓',
-  'skin-scholar': '🧐',
-  'skin-astro': '🧑‍🚀',
-  'skin-hacker': '🕶️',
-  'skin-ninja': '🥷',
-  'skin-cat': '🐱'
-};
+const MARKS = ['markCircle', 'markSquare', 'markTriangle', 'markDiamond', 'markRing', 'markSquareO', 'markTriangleO', 'markDiamondO', 'markStar', 'markSpark'];
 
 /* ============ API Client (Firebase ID Token Auth) ============ */
-async function api(url, opts = {}) {
-  const token = window.TasklyAuth ? await window.TasklyAuth.getIdToken().catch(() => null) : null;
+async function api(url, opts = {}, freshToken = false) {
+  const token = window.TasklyAuth ? await window.TasklyAuth.getIdToken(freshToken).catch(() => null) : null;
   const isFormData = opts.body instanceof FormData;
   const headers = { ...(opts.headers || {}) };
   if (!isFormData) headers['Content-Type'] = headers['Content-Type'] || 'application/json';
@@ -90,6 +107,12 @@ async function api(url, opts = {}) {
   });
   let data = {};
   try { data = await res.json(); } catch (_) {}
+  // A 401 means the token was not accepted (expired or just rotated), not that
+  // the person signed out. Refresh once and retry before showing any error.
+  if (res.status === 401 && !freshToken && window.TasklyAuth?.getCurrentUser()) {
+    console.info('[Taskly api] 401 from ' + url + ': retrying with a fresh ID token.');
+    return api(url, opts, true);
+  }
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
     err.status = res.status;
@@ -102,6 +125,8 @@ async function api(url, opts = {}) {
 let S = null;
 const ui = {
   authMode: 'login', // 'login' | 'register' | 'reset'
+  authBusy: false,   // true while getRedirectResult() resolves
+  agentError: '',    // last failed AI request, plain Arabic
   taskQ: '', taskF: 'open', taskS: '', taskSort: 'priority',
   calMonth: today().slice(0, 7), calSel: today(), statRange: 7,
   storeData: null,
@@ -131,6 +156,13 @@ const ui = {
   gameTimerIv: null
 };
 
+// Short labels for the bottom bar on phones. Full labels stay on desktop.
+const NAV_SHORT = {
+  home: 'الرئيسية', tasks: 'المهام', subjects: 'المواد', exams: 'امتحانات', calendar: 'التقويم',
+  focus: 'مذاكرة', rooms: 'رومات', ai: 'AI', store: 'المتجر', game: 'اللعبة',
+  friends: 'الصحاب', goals: 'أهداف', stats: 'تحليلات', prefs: 'إعدادات'
+};
+
 const ROUTES = [
   ['home', 'الرئيسية', 'home'],
   ['tasks', 'المهام', 'tasks'],
@@ -157,7 +189,7 @@ function route() {
 const subj = id => S.subjects.find(s => s.id === id);
 const subjTag = id => {
   const s = subj(id);
-  return s ? `<span class="subj"><span class="mark">${MARKS[s.mark % MARKS.length]}</span>${esc(s.name)}${s.isHeavy ? ' <span class="tiny" title="مادة تقيلة: 60 كوين">(×2)</span>' : ''}</span>` : '<span class="subj">بدون مادة</span>';
+  return s ? `<span class="subj"><span class="mark">${icon(MARKS[s.mark % MARKS.length])}</span>${esc(s.name)}${s.isHeavy ? ' <span class="tiny" title="مادة تقيلة: 60 كوين">(×2)</span>' : ''}</span>` : '<span class="subj">بدون مادة</span>';
 };
 const IMP = { 1: ['عادية', 'lo'], 2: ['مهمة', 'mid'], 3: ['عاجلة', 'hi'] };
 function score(t) {
@@ -291,9 +323,9 @@ function updateAttentionUI() {
     return;
   }
   if (T.attentionRequired) {
-    box.innerHTML = `<div class="attn-pill"><span>✋ تأكيد الانتباه: لسه مركز مع الشرح؟</span><button class="btn sm" style="background:var(--inv);color:var(--ink)" data-act="confirmAttention">أيوة، مكمل!</button></div>`;
+    box.innerHTML = `<div class="attn-pill">${icon('hand')}<span>تأكيد الانتباه: لسه مركز مع الشرح؟</span><button class="btn sm" style="background:var(--inv);color:var(--ink)" data-act="confirmAttention">أيوة، مكمل!</button></div>`;
   } else if (isWatchOrReadActive()) {
-    box.innerHTML = `<span class="pill hi">✓ المشاهدة/القراءة موثقة — بتكسب كوينز إضافية</span>`;
+    box.innerHTML = `<span class="pill hi">${icon('check')} المشاهدة/القراءة موثقة — بتكسب كوينز إضافية</span>`;
   } else {
     box.innerHTML = `<span class="tiny">شغّل الفيديو أو اقرأ الملخص مع بقاء التبويب نشط لاحتساب كوينز المشاهدة والقراءة.</span>`;
   }
@@ -512,7 +544,7 @@ function renderLock() {
       <option value="brown" ${S.settings.musicTrack === 'brown' ? 'selected' : ''}>ضوضاء بنية للتركيز</option>
       <option value="night" ${S.settings.musicTrack === 'night' ? 'selected' : ''}>ليل ساكن</option>
     </select>
-    <label style="display:inline-flex;align-items:center;gap:6px"><span>🔊</span><input type="range" min="0" max="1" step="0.05" value="${S.settings.musicVolume ?? 0.45}" data-act="musicVolChange" aria-label="مستوى الصوت"></label>
+    <label style="display:inline-flex;align-items:center;gap:6px"><span style="display:inline-flex;color:var(--muted)">${icon('volume')}</span><input type="range" min="0" max="1" step="0.05" value="${S.settings.musicVolume ?? 0.45}" data-act="musicVolChange" aria-label="مستوى الصوت"></label>
   </div>`;
 
   let body = '';
@@ -529,7 +561,7 @@ function renderLock() {
   } else if (T.lockState === 'failed') {
     body = `<div class="lk-panel"><h2>انتهت الجلسة</h2><p class="lk-sub">خرجت أكتر من ${MAX_EXITS} مرات النهارده. اتسجل ${elapsedMin()} دقيقة من وقتك على "${esc(title)}".</p><div class="lk-actions"><button class="btn primary" data-act="lkClose">رجوع</button></div></div>`;
   } else if (T.lockState === 'done') {
-    body = `<div class="lk-panel"><div class="lk-big">✓</div><h2>خلصت جلسة التركيز</h2><p class="lk-sub">${fmtMin(T.total / 60)} على "${esc(title)}". المهمة خلصت؟</p><div class="lk-actions"><button class="btn primary" data-act="lkDoneTask">المهمة خلصت</button><button class="btn" data-act="lkClose">لسه فيها شغل</button></div></div>`;
+    body = `<div class="lk-panel"><div class="lk-big">${icon('check')}</div><h2>خلصت جلسة التركيز</h2><p class="lk-sub">${fmtMin(T.total / 60)} على "${esc(title)}". المهمة خلصت؟</p><div class="lk-actions"><button class="btn primary" data-act="lkDoneTask">المهمة خلصت</button><button class="btn" data-act="lkClose">لسه فيها شغل</button></div></div>`;
   }
   el.innerHTML = top + body;
 
@@ -604,8 +636,8 @@ function taskRow(t, opts = {}) {
       <div class="t">${esc(t.title)}</div>
       <div class="meta">
         ${subjTag(t.subjectId)}
-        ${opts.reason ? `<span class="tiny">${reason(t)}</span>` : `<span class="tiny">${late ? '' : '📅 '}${relDay(t.due)}</span>`}
-        ${!t.rewarded ? `<span class="tiny">· 🪙 ${coinReward}</span>` : ''}
+        ${opts.reason ? `<span class="tiny">${reason(t)}</span>` : `<span class="tiny">${late ? '' : icon('cal') + ' '}${relDay(t.due)}</span>`}
+        ${!t.rewarded ? `<span class="tiny" style="display:inline-flex;align-items:center;gap:4px">· ${icon('coin')} ${coinReward}</span>` : ''}
       </div>
     </div>
     ${late ? '<span class="pill late">متأخرة</span>' : ''}
@@ -617,7 +649,7 @@ function taskRow(t, opts = {}) {
   </div>`;
 }
 
-V.home = () => {
+function legacyHome() {
   const t = today();
   const open = openTasks();
   const dueToday = open.filter(x => x.due === t).length;
@@ -644,13 +676,13 @@ V.home = () => {
         <div><div class="tiny">مذاكرة النهارده</div><div class="num" style="font-size:22px;font-weight:700">${fmtMin(mins)}</div><div class="tiny">من ${hours(target)} س</div></div>
       </div>
       <div class="card tile"><div class="lab">${icon('exam', 'width="16" height="16"')}الامتحان الجاي</div>${ne ? `<div><div class="big num">${diffDays(ne.date, t)}<small>يوم</small></div><div class="tiny" style="margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ne.title)}</div></div>` : `<div class="muted">مفيش امتحانات مسجلة</div>`}</div>
-      <div class="card tile"><div class="lab">${icon('flame', 'width="16" height="16"')}الكوينز والالتزام</div><div><div class="big num">${S.user.coins}<small>🪙 كوين</small></div><div class="tiny" style="margin-top:6px">سلسلة الالتزام: ${streak()} يوم</div></div></div>
+      <div class="card tile"><div class="lab">${icon('flame', 'width="16" height="16"')}الكوينز والالتزام</div><div><div class="big num">${S.user.coins}<small>${icon('coin')} كوين</small></div><div class="tiny" style="margin-top:6px">سلسلة الالتزام: ${streak()} يوم</div></div></div>
     </div>
     <div class="grid g-main">
       <div class="stack">
         <div class="card">
           <h2>ابدأ بإيه الأول؟ <small>مرتبة حسب الأهمية والميعاد والوقت</small></h2>
-          <div class="list">${top.length ? top.map((x, i) => taskRow(x, { rank: i + 1, reason: true, tools: false })).join('') : `<div class="empty"><b>كل حاجة خلصت 🎉</b>ضيف مهمة جديدة أو جرّب المساعد AI.</div>`}</div>
+          <div class="list">${top.length ? top.map((x, i) => taskRow(x, { rank: i + 1, reason: true, tools: false })).join('') : `<div class="empty"><b>كل حاجة خلصت</b>ضيف مهمة جديدة أو جرّب المساعد AI.</div>`}</div>
         </div>
         <div class="card">
           <h2>القادم في 7 أيام <small><a href="#calendar">التقويم</a></small></h2>
@@ -673,7 +705,8 @@ V.home = () => {
       </div>
     </div>
   </div>`;
-};
+}
+V.home = () => (window.TasklyViews && window.TasklyViews.home ? window.TasklyViews.home() : legacyHome());
 function upRow(it) {
   const r = it.ref;
   const cls = it.kind === 'exam' ? 'sq' : it.kind === 'task' ? 'ring2' : '';
@@ -726,7 +759,7 @@ V.subjects = () => `<div class="view">
     const ex = S.exams.filter(e => e.subjectId === s.id && diffDays(e.date, today()) >= 0).sort((a, b) => a.date.localeCompare(b.date))[0];
     const p = s.weekly ? clamp(wm / (s.weekly * 60) * 100, 0, 100) : 0;
     return `<div class="card subj-card">
-      <div class="top"><div class="big-mark">${MARKS[s.mark % MARKS.length]}</div><div style="flex:1;min-width:0"><h3 style="font-size:18px">${esc(s.name)} ${s.isHeavy ? '<span class="pill hi" style="font-size:11px">تقيلة ×2</span>' : ''}</h3><div class="tiny"><span class="ltr">${esc(s.code || '')}</span>${s.teacher ? ' · ' + esc(s.teacher) : ''}</div></div>
+      <div class="top"><div class="big-mark">${icon(MARKS[s.mark % MARKS.length])}</div><div style="flex:1;min-width:0"><h3 style="font-size:18px">${esc(s.name)} ${s.isHeavy ? '<span class="pill hi" style="font-size:11px">تقيلة ×2</span>' : ''}</h3><div class="tiny"><span class="ltr">${esc(s.code || '')}</span>${s.teacher ? ' · ' + esc(s.teacher) : ''}</div></div>
       <div class="tools" style="display:flex"><button class="icon-btn" data-act="editSubject" data-id="${s.id}" aria-label="تعديل">${icon('edit')}</button><button class="icon-btn" data-act="delSubject" data-id="${s.id}" aria-label="حذف">${icon('trash')}</button></div></div>
       <div class="stats-row"><div><b>${open}</b><span>مهام مفتوحة</span></div><div><b>${hours(wm)}</b><span>ساعات الأسبوع</span></div><div><b>${ex ? diffDays(ex.date, today()) : '–'}</b><span>يوم للامتحان</span></div></div>
       <div><div style="display:flex;justify-content:space-between;margin-bottom:6px" class="tiny"><span>هدف الأسبوع: ${s.weekly || 0} س</span><span class="num">${Math.round(p)}%</span></div><div class="bar"><i style="width:${p}%"></i></div></div>
@@ -744,7 +777,7 @@ V.exams = () => {
     const done = e.topics.filter(x => x.d).length;
     const p = e.topics.length ? done / e.topics.length * 100 : 0;
     return `<div class="card exam">
-      <div class="count ${isPast ? 'past' : ''}"><b>${isPast ? '✓' : d}</b><span>${isPast ? 'خلص' : d === 0 ? 'النهارده' : 'يوم'}</span></div>
+      <div class="count ${isPast ? 'past' : ''}"><b>${isPast ? icon('check') : d}</b><span>${isPast ? 'خلص' : d === 0 ? 'النهارده' : 'يوم'}</span></div>
       <div style="min-width:0">
         <div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1;min-width:0"><h3 style="font-size:17px">${esc(e.title)}</h3><div class="meta" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:2px">${subjTag(e.subjectId)}<span class="tiny">${fmtDate(e.date, { weekday: 'long', day: 'numeric', month: 'long' })}${e.time ? ' · ' + e.time : ''}${e.place ? ' · ' + esc(e.place) : ''}</span></div></div>
         <div class="tools" style="display:flex"><button class="icon-btn" data-act="editExam" data-id="${e.id}" aria-label="تعديل">${icon('edit')}</button><button class="icon-btn" data-act="delExam" data-id="${e.id}" aria-label="حذف">${icon('trash')}</button></div></div>
@@ -831,7 +864,7 @@ V.focus = () => {
       <div class="stack">
         <div class="card"><h2>النهارده <small>${fmtMin(minutesOn(t))} من ${hours(S.settings.dailyHours * 60)} س</small></h2>
           <div class="bar" style="margin-bottom:14px"><i style="width:${clamp(minutesOn(t) / (S.settings.dailyHours * 60) * 100, 0, 100)}%"></i></div>
-          <div class="list">${todays.length ? todays.map(s => `<div class="item"><span class="kind"></span><div class="body"><div class="t">${s.subjectId ? esc(subj(s.subjectId)?.name || 'مادة محذوفة') : 'مذاكرة عامة'}</div><div class="meta"><span class="tiny">${s.coinsEarned ? `🪙 +${s.coinsEarned}` : 'تسجيل يدوي'} · ${new Date(s.ts).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' })}</span></div></div><b class="num">${fmtMin(s.minutes)}</b><button class="icon-btn" data-act="delSession" data-id="${s.id}">${icon('x')}</button></div>`).join('') : '<div class="empty">لسه ما ذاكرتش النهارده. ابدأ جلسة!</div>'}</div></div>
+          <div class="list">${todays.length ? todays.map(s => `<div class="item"><span class="kind"></span><div class="body"><div class="t">${s.subjectId ? esc(subj(s.subjectId)?.name || 'مادة محذوفة') : 'مذاكرة عامة'}</div><div class="meta"><span class="tiny">${s.coinsEarned ? `+${s.coinsEarned} كوين` : 'تسجيل يدوي'} · ${new Date(s.ts).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' })}</span></div></div><b class="num">${fmtMin(s.minutes)}</b><button class="icon-btn" data-act="delSession" data-id="${s.id}">${icon('x')}</button></div>`).join('') : '<div class="empty">لسه ما ذاكرتش النهارده. ابدأ جلسة!</div>'}</div></div>
         <div class="card"><h2>التنبيهات والموسيقى</h2><p class="muted">أول ما التايمر يخلص هيطلع صوت تنبيه وإشعار متصفح واهتزاز (تقدر تتحكم فيهم من الإعدادات). جوه غرفة التركيز تقدر تشغل موسيقى هادية وبتقف تلقائيًا مع انتهاء التايمر.</p>
           <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-act="reqNotif">تفعيل إشعارات المتصفح</button><button class="btn sm" data-act="testAlert">تجربة صوت التنبيه</button></div></div>
       </div>
@@ -868,7 +901,7 @@ V.rooms = () => {
         <h2>أرشيف روماتك السابقة</h2>
         <div class="list">${data.pastRooms.length ? data.pastRooms.map(r => `
           <div class="item">
-            <div class="body"><div class="t">${esc(r.title)}</div><div class="tiny">تفاعلك: ${r.total_score} نقطة ${r.bonus_awarded ? `· 🪙 +${r.bonus_awarded}` : ''}</div></div>
+            <div class="body"><div class="t">${esc(r.title)}</div><div class="tiny">تفاعلك: ${r.total_score} نقطة ${r.bonus_awarded ? `· +${r.bonus_awarded} كوين` : ''}</div></div>
           </div>`).join('') : '<div class="empty">لسه ما حضرتش رومات مكتملة.</div>'}</div>
       </div>
     </div>
@@ -887,7 +920,7 @@ function renderActiveRoomView() {
   return `<div class="view">
     ${head(`${esc(r.title)} <span class="pill hi num ltr">${esc(r.code)}</span>`, `${r.subjectName ? esc(r.subjectName) + ' · ' : ''}${snap.participants.length}/${r.maxParticipants} مشاركين · صوت مباشر WebRTC`,
       `<button class="btn" data-act="copyRoomCode" data-id="${r.code}">نسخ الكود</button>${isTeacher ? `<button class="btn danger" data-act="endRoom">إنهاء الروم وتوزيع الكوينز</button>` : `<button class="btn" data-act="leaveRoom">خروج من الروم</button>`}`)}
-    ${ui.roomBonuses ? `<div class="demo-banner" style="border-style:solid;background:var(--soft)"><span>🏆 توزيع مكافآت التفاعل: ${ui.roomBonuses.map(b => `${esc(b.name)} (+${b.coins} 🪙)`).join(' · ')}</span></div>` : ''}
+    ${ui.roomBonuses ? `<div class="demo-banner" style="border-style:solid;background:var(--soft)"><span>توزيع مكافآت التفاعل: ${ui.roomBonuses.map(b => `${esc(b.name)} (+${b.coins} كوين)`).join(' · ')}</span></div>` : ''}
     <div class="card" style="margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
       <div><b>⏱ مؤقت جلسة الروم</b> <span class="tiny">${rTimer.running ? 'شغّال للجميع الآن' : 'متوقف'}</span></div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -904,7 +937,7 @@ function renderActiveRoomView() {
           <h2>المتواجدون في الروم (${snap.participants.length}/5)
             <span style="display:flex;gap:8px">
               <button class="btn sm ${muted ? '' : 'primary'}" data-act="toggleMic">${icon('mic')}${muted ? 'افتح المايك' : 'كتم المايك'}</button>
-              ${!isTeacher ? `<button class="btn sm" data-act="toggleHand">${me?.handRaised ? '✋ نزل إيدك' : '✋ ارفع إيدك'}</button>` : ''}
+              ${!isTeacher ? `<button class="btn sm" data-act="toggleHand">${icon('hand')}${me?.handRaised ? 'نزل إيدك' : 'ارفع إيدك'}</button>` : ''}
             </span>
           </h2>
           <div class="stage-grid">
@@ -913,7 +946,7 @@ function renderActiveRoomView() {
                 <div class="av">${p.photoURL ? `<img src="${esc(p.photoURL)}" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover">` : esc((p.name || 'ط').charAt(0).toUpperCase())}</div>
                 <b>${esc(p.name)}</b>
                 <span class="pill ${p.role === 'teacher' ? 'hi' : 'lo'}">${p.role === 'teacher' ? 'المدرّس' : 'مستمع'}</span>
-                <div class="tiny">${p.muted ? '🔇 مكتوم' : p.speaking ? '🎙️ بيتكلم' : '🎙️ مفتوح'} ${p.handRaised ? '· ✋' : ''}</div>
+                <div class="tiny" style="display:flex;align-items:center;justify-content:center;gap:5px">${p.muted ? icon('micOff') + ' مكتوم' : p.speaking ? icon('mic') + ' بيتكلم' : icon('mic') + ' مفتوح'} ${p.handRaised ? '· ' + icon('hand') : ''}</div>
                 ${isTeacher && p.userId !== S.user.id ? `<div style="display:flex;gap:4px">
                   <button class="btn sm" data-act="teacherMute" data-id="${p.userId}" data-val="${p.muted ? 'unmute' : 'mute'}">${p.muted ? 'سماح بالمايك' : 'كتم'}</button>
                   <button class="btn sm danger" data-act="teacherKick" data-id="${p.userId}">إخراج</button>
@@ -932,7 +965,7 @@ function renderActiveRoomView() {
               <div class="grid g2" style="gap:8px">
                 ${q.options.map((op, oi) => `<button class="btn sm ${ans && ans.choice === oi ? 'primary' : ''}" ${ans ? 'disabled' : ''} data-act="answerQuiz" data-quiz="${quiz.id}" data-qi="${qi}" data-oi="${oi}" style="justify-content:flex-start">${esc(op)}</button>`).join('')}
               </div>
-              ${ans ? `<div class="tiny" style="margin-top:6px">${ans.isCorrect ? `✓ إجابة صحيحة (+${ans.points} نقطة تفاعل)` : `✕ إجابة غير صحيحة (+${ans.points} مشاركة)`}</div>` : ''}
+              ${ans ? `<div class="tiny" style="margin-top:6px">${ans.isCorrect ? `إجابة صحيحة (+${ans.points} نقطة تفاعل)` : `إجابة غير صحيحة (+${ans.points} مشاركة)`}</div>` : ''}
             </div>`;
           }).join('') : '<div class="empty">مفيش كويز شغال حاليًا. المدرّس يقدر يبدأ كويز في أي وقت (أو يولّده بالـAI).</div>'}
         </div>
@@ -954,7 +987,7 @@ function renderActiveRoomView() {
           <h2>الأسئلة والشات</h2>
           <div class="chat-box" id="roomChatBox">${ui.roomChat.length ? ui.roomChat.map(m => `
             <div class="chat-msg ${m.isQuestion ? 'q' : ''}">
-              <div class="tiny"><b>${esc(m.name)}</b> ${m.isQuestion ? '· ❓ سؤال (+5 تفاعل)' : ''}</div>
+              <div class="tiny"><b>${esc(m.name)}</b> ${m.isQuestion ? '· سؤال (+5 تفاعل)' : ''}</div>
               <div>${esc(m.text)}</div>
             </div>`).join('') : '<div class="tiny muted">اسأل سؤال أو شارك في النقاش...</div>'}</div>
           <form data-form="roomChatForm" style="display:flex;gap:8px;margin-top:10px">
@@ -1007,19 +1040,13 @@ V.ai = () => {
 function renderAiChat() {
   const savedChats = (ui.aiStatus?.history || []).filter(h => h.kind === 'chat').slice(0, 6);
   return `<div class="grid g-main">
-    <div class="card">
-      <h2>المساعد الدراسي التفاعلي <label class="chk" style="margin:0;font-size:12.5px"><input type="checkbox" ${ui.aiRememberConsent ? 'checked' : ''} data-act="toggleAiConsent"><span>حفظ سياق المحادثة في حسابي</span></label></h2>
-      <div class="chat-box" id="aiChatBox" style="height:340px;margin-bottom:12px">
-        ${ui.aiChatMessages.length ? ui.aiChatMessages.map(m => `
-          <div class="chat-msg ${m.role === 'user' ? 'q' : ''}">
-            <div class="tiny"><b>${m.role === 'user' ? 'أنت' : `Taskly AI (${esc(m.provider || 'assistant')})`}</b></div>
-            <div style="white-space:pre-wrap">${esc(m.content)}</div>
-          </div>`).join('') : '<div class="empty">اسأل أي سؤال دراسي أو اطلب شرح أي مفهوم خطوة بخطوة.</div>'}
+    <div class="card ai-chat-card">
+      <div class="ai-chat-head">
+        <h2>مساعد Taskly</h2>
+        <p class="tiny">اكتب طلبك أو اتكلم بالميكروفون. الموافقة على أي خطوة كتابية تظهر هنا.</p>
       </div>
-      <form data-form="aiChatForm" style="display:flex;gap:8px;flex-wrap:wrap">
-        <input type="text" name="message" placeholder="اسأل عن درس، معادلة، أو اطلب خطة مذاكرة..." class="field" style="flex:1;min-width:200px" autocomplete="off">
-        <button class="btn primary" type="submit" id="aiChatBtn">${icon('ai')}إرسال</button>
-      </form>
+      <div id="aiAgentHost" class="ai-agent-host"></div>
+      ${ui.agentError ? `<div class="ai-fail-line" role="status">${esc(ui.agentError)}</div>` : ''}
     </div>
     <div class="card">
       <h2>محادثات محفوظة</h2>
@@ -1154,15 +1181,15 @@ V.store = () => {
   const st = ui.storeData || { catalog: [] };
   const cat = st.catalog || [];
   return `<div class="view">
-    ${head('المتجر', `رصيدك الحالي: 🪙 ${S.user.coins} كوين · المستوى ${S.user.level || 1} (${S.user.xp || 0} XP)`)}
+    ${head('المتجر', `رصيدك الحالي: ${S.user.coins} كوين · المستوى ${S.user.level || 1} (${S.user.xp || 0} XP)`)}
     ${cat.length === 0 ? `<div class="card empty" style="margin-bottom:20px;padding:38px 24px">
-      <div style="font-size:36px;margin-bottom:10px">🏪</div>
+      <div class="big-glyph">${icon('store')}</div>
       <b>المتجر فارغ حاليًا</b>
       <p class="muted" style="max-width:480px;margin:8px auto 0">المتجر جاهز وسيتم إضافة العناصر والمنتجات لاحقًا عند الانتهاء من تطوير اللعبة. كوينزك ومكافآتك من المذاكرة والمهام محفوظة بالكامل في حسابك.</p>
     </div>` : ''}
     <div class="card">
       <h2>سجل معاملات الكوينز (Firestore Ledger)</h2>
-      <div class="list">${S.ledger.length ? S.ledger.slice(0, 20).map(l => `<div class="item"><div class="body"><div class="t">${esc(l.reason)}</div><div class="tiny">${l.createdAt ? new Date(l.createdAt).toLocaleString(LOC) : ''} · ${esc(l.status || 'validated')}</div></div><b class="num">${l.type === 'debit' ? '-' : '+'}${l.amount} 🪙</b></div>`).join('') : '<div class="empty">لسه مفيش حركات كوينز. خلص مهمة أو جلسة مذاكرة عشان تكسب!</div>'}</div>
+      <div class="list">${S.ledger.length ? S.ledger.slice(0, 20).map(l => `<div class="item"><div class="body"><div class="t">${esc(l.reason)}</div><div class="tiny">${l.createdAt ? new Date(l.createdAt).toLocaleString(LOC) : ''} · ${esc(l.status || 'validated')}</div></div><b class="num">${l.type === 'debit' ? '-' : '+'}${l.amount}</b></div>`).join('') : '<div class="empty">لسه مفيش حركات كوينز. خلص مهمة أو جلسة مذاكرة عشان تكسب!</div>'}</div>
     </div>
   </div>`;
 };
@@ -1172,7 +1199,7 @@ V.game = () => {
   return `<div class="view">
     ${head('اللعبة', 'سيتم ربط لعبة Unity هنا فور الانتهاء من تطويرها.')}
     <div class="card empty" style="padding:40px 24px">
-      <div style="font-size:38px;margin-bottom:10px">🎮</div>
+      <div class="big-glyph">${icon('game')}</div>
       <b>اللعبة قيد التطوير حاليًا</b>
       <p class="muted" style="max-width:480px;margin:8px auto 18px">واصل المذاكرة وإنجاز المهام وتجميع الكوينز الآن — بمجرد جاهزية لعبة Unity وإضافة العناصر للمتجر ستعمل مباشرة من هنا.</p>
       <a href="#focus" class="btn primary">ابدأ جلسة مذاكرة واكسب كوينز</a>
@@ -1202,7 +1229,7 @@ V.friends = () => {
         <div class="item">
           <div class="avatar">${f.photoURL ? `<img src="${esc(f.photoURL)}" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover">` : esc((f.name || f.username || 'ص').charAt(0).toUpperCase())}</div>
           <div class="body"><div class="t">${esc(f.name)} <span class="tiny ltr">@${esc(f.username)}</span> ${f.online ? '<span class="pill hi" style="font-size:11px">متصل</span>' : '<span class="pill lo" style="font-size:11px">غير متصل</span>'}</div>
-          <div class="tiny">ذاكر النهارده: ${fmtMin(f.minutesToday)} · التزام: ${f.streak} يوم · 🪙 ${f.coins}</div></div>
+          <div class="tiny">ذاكر النهارده: ${fmtMin(f.minutesToday)} · التزام: ${f.streak} يوم · ${f.coins} كوين</div></div>
           <button class="icon-btn" data-act="removeFriend" data-id="${f.id}" title="حذف الصديق">${icon('trash')}</button>
         </div>`).join('') : '<div class="empty">لسه مفيش صحاب مضافين. ابعت طلب لصاحبك بالـusername بتاعه.</div>'}</div>
     </div>
@@ -1265,7 +1292,7 @@ V.stats = () => {
         <div class="chart ${dense}">${done.map((m, i) => `<div class="col"><span class="v num">${n > 7 ? '' : (m || '')}</span><div class="b ${m ? 'fill' : ''}" style="height:${Math.max(3, m / maxD * 100)}%"></div><span class="d">${lab(i)}</span></div>`).join('')}</div></div>
     </div>
     <div class="grid g2">
-      <div class="card"><h2>الوقت حسب المادة</h2>${per.length ? per.map(p => `<div class="hbar"><span class="subj" style="color:var(--ink)"><span class="mark">${MARKS[p.s.mark % MARKS.length]}</span>${esc(p.s.name)}</span><div class="bar"><i style="width:${p.m / pmax * 100}%"></i></div><b class="num" style="text-align:end">${fmtMin(p.m)}</b></div>`).join('') : '<div class="empty">ضيف مواد عشان يتوزع الوقت.</div>'}</div>
+      <div class="card"><h2>الوقت حسب المادة</h2>${per.length ? per.map(p => `<div class="hbar"><span class="subj" style="color:var(--ink)"><span class="mark">${icon(MARKS[p.s.mark % MARKS.length])}</span>${esc(p.s.name)}</span><div class="bar"><i style="width:${p.m / pmax * 100}%"></i></div><b class="num" style="text-align:end">${fmtMin(p.m)}</b></div>`).join('') : '<div class="empty">ضيف مواد عشان يتوزع الوقت.</div>'}</div>
       <div class="card"><h2>ملاحظات</h2><div class="list">
         <div class="item"><div class="body"><div class="t">أيام نشطة</div><div class="tiny">ذاكرت أو أنجزت مهمة في ${activeDays} يوم من ${n}.</div></div></div>
         <div class="item"><div class="body"><div class="t">أفضل يوم</div><div class="tiny">${totalM ? `${fmtDate(days[bestIdx], { weekday: 'long', day: 'numeric', month: 'long' })} بـ ${fmtMin(mins[bestIdx])}` : 'لسه مفيش جلسات مسجلة.'}</div></div></div>
@@ -1276,11 +1303,32 @@ V.stats = () => {
 };
 
 /* ---- الإعدادات ---- */
+// One card, six previews. Each preview carries its own data-theme, so the
+// swatches are the real palette, not a second copy of the colours.
+function themePickerHTML() {
+  const current = normalizeTheme(document.documentElement.getAttribute('data-theme') || (S && S.settings.theme));
+  return `<div class="card theme-card">
+    <h2>المظهر <small>يتطبق على كل التطبيق</small></h2>
+    <div class="theme-grid" role="group" aria-label="اختيار المظهر">
+      ${THEMES.map(t => `<button type="button" class="theme-choice" data-act="setTheme" data-id="${t.id}" aria-pressed="${current === t.id}" title="${t.name}">
+        <span class="theme-prev" data-theme="${t.id}" aria-hidden="true">
+          <span class="tp-strip"></span>
+          <span class="tp-surface"></span>
+          <span class="tp-dots"><i class="tp-t"></i><i class="tp-m"></i></span>
+        </span>
+        <span class="theme-name">${t.name}</span>
+        <span class="theme-check" aria-hidden="true">${icon('check')}</span>
+      </button>`).join('')}
+    </div>
+  </div>`;
+}
+
 V.prefs = () => {
   const s = S.settings;
   const created = S.user.createdAt ? new Date(S.user.createdAt).toLocaleDateString(LOC) : '—';
   return `<div class="view">
     ${head('الإعدادات والحساب', 'حسابك محفوظ في Cloud Firestore و Firebase Auth.', `<button class="btn danger" data-act="logout">تسجيل الخروج</button>`)}
+    ${themePickerHTML()}
     <div class="grid g2">
       <div class="stack">
         <div class="card"><h2>الملف الشخصي (@${esc(S.user.username)})</h2>
@@ -1289,7 +1337,7 @@ V.prefs = () => {
             <div style="flex:1;min-width:0">
               <div class="t"><b>${esc(S.user.name || S.user.username)}</b> · <span class="pill mid">المستوى ${S.user.level || 1}</span></div>
               <div class="tiny ltr">${esc(S.user.email || '')} · UID: ${esc((S.user.uid || S.user.id || '').slice(0, 12))}...</div>
-              <div class="tiny">انضمام: ${created} · 🪙 ${S.user.coins} · ⏱ ${S.user.studyMinutes || 0} د · ✓ ${S.user.completedTasks || 0} مهمة</div>
+              <div class="tiny">انضمام: ${created} · ${S.user.coins} كوين · مذاكرة ${S.user.studyMinutes || 0} د · ${S.user.completedTasks || 0} مهمة</div>
             </div>
           </div>
           <div class="setrow"><label for="pUser">اسم المستخدم</label><input type="text" id="pUser" class="ltr" data-prof="username" value="${esc(S.user.username)}" maxlength="30"></div>
@@ -1309,8 +1357,7 @@ V.prefs = () => {
         </div>
       </div>
       <div class="stack">
-        <div class="card"><h2>المظهر</h2>
-          <div class="setrow"><span>الوضع</span><div class="seg" role="group">${[['light', 'فاتح'], ['dark', 'داكن'], ['auto', 'تلقائي']].map(([k, l]) => `<button data-act="setTheme" data-id="${k}" aria-pressed="${s.theme === k}">${l}</button>`).join('')}</div></div>
+        <div class="card"><h2>التنسيق</h2>
           <div class="setrow"><span>الكثافة</span><div class="seg" role="group">${[['comfortable', 'مريح'], ['compact', 'مضغوط']].map(([k, l]) => `<button data-act="setDensity" data-id="${k}" aria-pressed="${s.density === k}">${l}</button>`).join('')}</div></div>
           <div class="setrow"><label for="pWs">أول يوم في الأسبوع</label><select id="pWs" data-set="weekStart" data-num>${[[6, 'السبت'], [0, 'الأحد'], [1, 'الاتنين']].map(([v, l]) => `<option value="${v}" ${s.weekStart === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
         <div class="card"><h2>البيانات والنسخ الاحتياطي <small>Cloud Firestore</small></h2>
@@ -1320,22 +1367,113 @@ V.prefs = () => {
   </div>`;
 };
 
+/* ============ المظهر: ستة لوحات في مكان واحد (توكينز CSS) ============ */
+const THEMES = [
+  { id: 'night', name: 'الليل' },
+  { id: 'ocean', name: 'المحيط' },
+  { id: 'dawn', name: 'الشفق' },
+  { id: 'forest', name: 'الغابة' },
+  { id: 'sun', name: 'الشمس' },
+  { id: 'coal', name: 'الفحم' }
+];
+const THEME_IDS = THEMES.map(t => t.id);
+const THEME_KEY = 'taskly.theme';
+const LEGACY_THEME = { light: 'night', dark: 'night', auto: 'night' };
+
+function normalizeTheme(v) {
+  const id = String(v || '');
+  if (THEME_IDS.includes(id)) return id;
+  return LEGACY_THEME[id] || 'night';
+}
+
+function storedTheme() {
+  try { return normalizeTheme(localStorage.getItem(THEME_KEY)); } catch (_) { return 'night'; }
+}
+
+function applyTheme(id) {
+  const t = normalizeTheme(id);
+  document.documentElement.setAttribute('data-theme', t);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    if (bg) meta.setAttribute('content', bg);
+  }
+  return t;
+}
+
+let themeSaveSeq = 0;
+
+async function saveTheme(id) {
+  const t = normalizeTheme(id);
+  const seq = ++themeSaveSeq;
+  try { localStorage.setItem(THEME_KEY, t); } catch (_) { /* private mode */ }
+  if (!S) return t;
+  S.settings.theme = t;
+  try {
+    const res = await api('/api/user/settings', { method: 'POST', body: { theme: t } });
+    // A newer pick may have been sent while this one was in flight: its answer
+    // is older than what is on screen, so it must not overwrite the state.
+    if (seq !== themeSaveSeq) return t;
+    S = res.state;
+    S.settings.theme = t;
+    applyTheme(t);
+  } catch (err) {
+    console.warn('[Taskly theme] save failed:', err.message);
+  }
+  return t;
+}
+
+// Mark the chosen preview without re-rendering the page (no scroll jump).
+function paintThemePicker() {
+  const current = normalizeTheme(document.documentElement.getAttribute('data-theme'));
+  document.querySelectorAll('.theme-choice').forEach(el => {
+    el.setAttribute('aria-pressed', String(el.dataset.id === current));
+  });
+}
+
 /* ============ شاشة الدخول والتسجيل (Firebase Auth) ============ */
 function renderAuth() {
-  document.documentElement.removeAttribute('data-theme');
+  // Never replace the app or show the login form while a session exists.
+  if (!ui.authBusy && window.TasklyAuth?.getCurrentUser?.()) {
+    console.info('[Taskly boot] login screen skipped: a user is signed in.');
+    return;
+  }
+  // The login screen uses the saved theme too, so signing in never repaints.
+  applyTheme(storedTheme());
+  window.TasklyHero?.unmount();
+  window.TasklyCompanion?.hide();
+  // The auth screen is the whole page: no shell, no hero, no dock, no scroll.
+  document.getElementById('app')?.remove();
+  document.getElementById('layer').innerHTML = '';
+  document.body.classList.remove('has-hero', 'hero-scrolled', 'has-dock');
+  document.body.classList.add('auth-mode');
+  window.scrollTo(0, 0);
   const mode = ui.authMode || 'login';
   const isReg = mode === 'register';
   const isReset = mode === 'reset';
   const fbReady = window.TasklyAuth?.isConfigured();
   const initErr = window.TasklyAuth?.getInitError?.() || window.__TASKLY_AUTH_ERR__ || '';
+  const lastAuthErr = window.TasklyAuth?.getLastAuthError?.() || '';
+
+  // While getRedirectResult() resolves, the login form stays off screen so it
+  // cannot flash back after the Google round-trip.
+  if (ui.authBusy) {
+    document.getElementById('root').innerHTML = `
+    <div class="auth-wrap"><div class="auth-card" style="text-align:center">
+      <div class="auth-head" style="justify-content:center"><i>${icon('check')}</i><div><h1>Taskly</h1><p>جارٍ التحقق من تسجيل الدخول...</p></div></div>
+      <div class="auth-spin" role="status" aria-label="جارٍ التحقق من تسجيل الدخول"></div>
+      <p class="tiny" style="margin-top:14px">بنستلم نتيجة تسجيل الدخول من جوجل. لحظة واحدة.</p>
+    </div></div>`;
+    return;
+  }
 
   document.getElementById('root').innerHTML = `
   <div class="auth-wrap">
     <div class="auth-card">
-      <div class="auth-head"><i>✓</i><div><h1 style="font-size:22px">Taskly</h1><p class="tiny">Firebase Auth + Cloud Firestore + AI + Focus Rooms</p></div></div>
-      ${initErr ? `<div class="err" style="margin-bottom:14px;line-height:1.6"><b>⚠️ خطأ في تهيئة المصادقة</b><br>${esc(initErr)}</div>`
-        : !fbReady ? `<div class="err" style="margin-bottom:14px;line-height:1.6">
-        <b>⚠️ إعدادات تطبيق الويب (Firebase Web App) ناقصة</b><br>
+      <div class="auth-head"><i>${icon('check')}</i><div><h1>Taskly</h1><p>مساعدك الدراسي · Firebase Auth + Firestore</p></div></div>
+      ${initErr ? `<div class="err" style="margin-bottom:14px;line-height:1.7"><b>خطأ في تهيئة المصادقة</b><br>${esc(initErr)}</div>`
+        : !fbReady ? `<div class="err" style="margin-bottom:14px;line-height:1.7">
+        <b>إعدادات تطبيق الويب (Firebase Web App) ناقصة</b><br>
         أضف قيم <code>FIREBASE_WEB_API_KEY</code> و <code>FIREBASE_AUTH_DOMAIN</code> و <code>FIREBASE_MESSAGING_SENDER_ID</code> و <code>FIREBASE_APP_ID</code> في ملف <code>.env</code> ثم أعد تشغيل السيرفر.
       </div>` : ''}
       <div class="seg" style="display:flex;margin-bottom:16px">
@@ -1343,11 +1481,11 @@ function renderAuth() {
         <button style="flex:1" data-act="authMode" data-id="register" aria-pressed="${isReg}">حساب جديد</button>
         <button style="flex:1" data-act="authMode" data-id="reset" aria-pressed="${isReset}">استعادة كلمة المرور</button>
       </div>
-      <div id="authErr"></div>
-      ${!isReset ? `<button type="button" class="btn" style="width:100%;margin-bottom:14px" data-act="googleLogin" ${!fbReady ? 'disabled' : ''}>
-        <span>🔵</span><span>المتابعة بحساب Google</span>
+      <div id="authErr">${lastAuthErr ? `<div class="err" style="margin-bottom:14px;line-height:1.7">${esc(lastAuthErr)}</div>` : ''}</div>
+      ${!isReset ? `<button type="button" class="btn google-btn" style="width:100%;margin-bottom:12px" data-act="googleLogin" ${!fbReady ? 'disabled' : ''}>
+        <span class="g-wrap" style="color:#111;font-weight:700;font-size:12px;background:#fff;border-radius:50%;width:20px;height:20px;display:grid;place-items:center">G</span><span>المتابعة بحساب Google</span>
       </button>
-      <div class="tiny" style="text-align:center;margin-bottom:12px">أو بالبريد الإلكتروني وكلمة المرور</div>` : ''}
+      <div class="auth-or">أو بالبريد الإلكتروني</div>` : ''}
       <form data-form="authForm">
         <div class="fg2"><label for="aEmail">البريد الإلكتروني</label><input type="email" id="aEmail" name="email" required autocomplete="email" class="ltr" placeholder="student@example.com"></div>
         ${isReg ? `
@@ -1368,23 +1506,48 @@ function renderAuth() {
 function ensureShell() {
   const root = document.getElementById('root');
   if (document.getElementById('app')) return;
-  root.innerHTML = `<div id="app">
+  // insert, never overwrite: the hero lives in #root as a sibling of #app
+  root.insertAdjacentHTML('beforeend', `<div id="app">
     <aside class="side">
-      <div class="brand"><div class="brand-l"><i>✓</i><span>Taskly</span></div><a href="#store" class="coin-chip" title="المتجر"><span>🪙</span><span class="num" id="coinChipVal">0</span></a></div>
+      <div class="brand"><div class="brand-l"><i>${icon('check')}</i><span>Taskly</span></div><a href="#store" class="coin-chip" title="المتجر">${icon('coin')}<span class="num" id="coinChipVal">0</span></a></div>
+      <button class="nav-toggle" type="button" data-act="toggleSide" id="navToggle" aria-label="إظهار القائمة">${icon('menu')}</button>
       <nav class="nav" id="nav" aria-label="التنقل الرئيسي"></nav>
       <div class="side-foot">
-        <a href="#focus" class="mini-timer" id="miniTimer"><span>⏱ جلسة شغالة</span><b class="num ltr" id="miniClock">00:00</b></a>
+        <a href="#focus" class="mini-timer" id="miniTimer">${icon('timer')}<span>جلسة شغالة</span><b class="num ltr" id="miniClock">00:00</b></a>
         <div class="user"><div class="avatar" id="avatar">ط</div><div><b id="uName">طالب</b><small id="uSub">Taskly</small></div><button class="icon-btn" data-act="toggleTheme" aria-label="تبديل الوضع الليلي" id="themeBtn"></button></div>
       </div>
     </aside>
     <main id="main"></main>
-  </div>`;
+  </div>`);
+}
+
+// The phone bar scrolls sideways. Keep the active page in view without
+// touching the page scroll. Desktop keeps its own rail scrolled too.
+function keepActiveNavInView(nav) {
+  const active = nav && nav.querySelector('a[aria-current="page"]');
+  if (!nav || !active) return;
+  const phone = (() => { try { return matchMedia('(max-width:820px)').matches; } catch (_) { return false; } })();
+  requestAnimationFrame(() => {
+    if (phone) {
+      if (nav.scrollWidth > nav.clientWidth + 2) {
+        try { active.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (_) { /* old browser */ }
+      }
+      return;
+    }
+    if (nav.scrollHeight > nav.clientHeight + 2) {
+      const ar = active.getBoundingClientRect();
+      const nr = nav.getBoundingClientRect();
+      nav.scrollTop += (ar.top - nr.top) - (nav.clientHeight - ar.height) / 2;
+    }
+  });
 }
 
 function renderSide() {
   ensureShell();
   const r = route();
-  document.getElementById('nav').innerHTML = ROUTES.map(([k, l, i]) => `<a href="#${k}" ${r === k ? 'aria-current="page"' : ''}>${icon(i)}<span>${l}</span></a>`).join('');
+  const navEl = document.getElementById('nav');
+  navEl.innerHTML = ROUTES.map(([k, l, i]) => `<a href="#${k}" data-route="${k}" ${r === k ? 'aria-current="page"' : ''} title="${l}" aria-label="${l}">${icon(i)}<span class="nav-full">${l}</span><span class="nav-short">${NAV_SHORT[k] || l}</span></a>`).join('');
+  keepActiveNavInView(navEl);
   document.getElementById('uName').textContent = S.user.name || S.user.username;
   document.getElementById('uSub').textContent = `${S.user.major || '@' + S.user.username} · Lv.${S.user.level || 1}`;
   const avEl = document.getElementById('avatar');
@@ -1401,13 +1564,15 @@ function renderSide() {
 
 function applyPrefs() {
   if (!S) return;
-  const r = document.documentElement;
-  if (S.settings.theme === 'auto') r.removeAttribute('data-theme'); else r.dataset.theme = S.settings.theme;
-  r.dataset.density = S.settings.density;
+  applyTheme(S.settings.theme);
+  document.documentElement.dataset.density = S.settings.density;
 }
 
 function render() {
   if (!S) { renderAuth(); return; }
+  // Logged in: the auth screen is removed from the page, not only hidden.
+  document.body.classList.remove('auth-mode');
+  document.querySelectorAll('.auth-wrap').forEach(el => el.remove());
   applyPrefs();
   renderSide();
   const r = route();
@@ -1419,25 +1584,50 @@ function render() {
   }
   if (r === 'game') startGameCountdown();
   else stopGameCountdown();
+
+  // Section 1: keep the hero in sync with the real session (name, level, photo).
+  window.TasklyHero?.sync({
+    name: S.user.name || S.user.username || '',
+    level: S.user.level || 1,
+    photoURL: S.user.photoURL || '',
+    greeting: greeting()
+  });
+
+  // Section 2: the docked companion lives on every screen with the real name.
+  const companionName = S.user.name || S.user.username || '';
+  window.TasklyCompanion?.sync({ name: companionName });
+  window.TasklyCompanion?.show();
+  window.TasklyCompanion?.setRoute(r);
 }
 
 async function onRouteEnter() {
   if (!S) return;
   const r = route();
+  // Render the page at once so the nav marks the new item. The data refresh
+  // re-renders when it arrives; a slow call never leaves the old page on screen.
   if (r === 'store') {
-    ui.storeData = await api('/api/store').catch(() => ui.storeData);
     render();
+    api('/api/store')
+      .then((d) => { ui.storeData = d; if (route() === 'store') render(); })
+      .catch(() => {});
   } else if (r === 'friends') {
-    ui.friendsData = await api('/api/friends').catch(() => ui.friendsData);
     render();
+    api('/api/friends')
+      .then((d) => { ui.friendsData = d; if (route() === 'friends') render(); })
+      .catch(() => {});
   } else if (r === 'rooms') {
+    render();
     if (!ui.activeRoom) {
-      ui.roomsData = await api('/api/rooms').catch(() => ui.roomsData);
+      api('/api/rooms')
+        .then((d) => { ui.roomsData = d; if (route() === 'rooms') render(); })
+        .catch(() => {});
     }
-    render();
   } else if (r === 'ai') {
-    ui.aiStatus = await api('/api/ai/status').catch(() => ui.aiStatus);
+    // Show the page at once; a slow status call must not block the route.
     render();
+    api('/api/ai/status')
+      .then((s) => { ui.aiStatus = s; if (route() === 'ai') render(); })
+      .catch(() => {});
   } else if (r === 'game') {
     ui.gameStatus = await api('/api/game/status').catch(() => ui.gameStatus);
     render();
@@ -1449,7 +1639,14 @@ async function onRouteEnter() {
 window.addEventListener('hashchange', () => {
   if (T.lock && location.hash !== '#focus') { location.hash = '#focus'; return; }
   onRouteEnter();
-  window.scrollTo(0, 0);
+  // Home is hero + dashboard in one page: go to the top for home, go straight
+  // to the dashboard for every other route so the hero does not hide the view.
+  const app = document.getElementById('app');
+  if (route() === 'home' || !document.body.classList.contains('has-hero') || !app) {
+    window.scrollTo(0, 0);
+  } else {
+    app.scrollIntoView({ block: 'start' });
+  }
 });
 
 /* ============ Game Countdown Enforcement (Feature 4) ============ */
@@ -1610,7 +1807,7 @@ function subjectForm(s) {
     <div class="fg2"><label for="sWeekly">هدف أسبوعي (ساعات)</label><input type="number" id="sWeekly" name="weekly" value="${v.weekly}" min="0" max="60"></div></div>
     <div class="fg2"><label for="sTeacher">المدرّس</label><input type="text" id="sTeacher" name="teacher" value="${esc(v.teacher)}" maxlength="40"></div>
     <label class="chk"><input type="checkbox" name="isHeavy" ${v.isHeavy ? 'checked' : ''}><span>مادة تقيلة (مهمتها بـ 60 كوين بدل 30 — تلقائي للماث والميكانيكس والفيزياء)</span></label>
-    <div class="fg2"><span class="l">الرمز</span><div class="seg" style="display:flex;flex-wrap:wrap">${MARKS.map((m, i) => `<label><input type="radio" name="mark" value="${i}" ${v.mark === i ? 'checked' : ''}><span>${m}</span></label>`).join('')}</div></div>`,
+    <div class="fg2"><span class="l">الرمز</span><div class="seg" style="display:flex;flex-wrap:wrap">${MARKS.map((m, i) => `<label><input type="radio" name="mark" value="${i}" ${v.mark === i ? 'checked' : ''}><span>${icon(m, 'width="16" height="16"')}</span></label>`).join('')}</div></div>`,
   {
     onSubmit: async fd => {
       const name = (fd.get('name') || '').trim(); if (!name) return 'اكتب اسم المادة.';
@@ -1722,7 +1919,7 @@ window.TasklyRTC.subscribe(msg => {
     if (route() === 'rooms') {
       const box = document.getElementById('roomChatBox');
       if (box) {
-        box.innerHTML = ui.roomChat.map(m => `<div class="chat-msg ${m.isQuestion ? 'q' : ''}"><div class="tiny"><b>${esc(m.name)}</b> ${m.isQuestion ? '· ❓ سؤال (+5 تفاعل)' : ''}</div><div>${esc(m.text)}</div></div>`).join('');
+        box.innerHTML = ui.roomChat.map(m => `<div class="chat-msg ${m.isQuestion ? 'q' : ''}"><div class="tiny"><b>${esc(m.name)}</b> ${m.isQuestion ? '· سؤال (+5 تفاعل)' : ''}</div><div>${esc(m.text)}</div></div>`).join('');
         box.scrollTop = box.scrollHeight;
       }
     }
@@ -1762,12 +1959,23 @@ window.TasklyRTC.subscribe(msg => {
 const A = {
   closeModal,
   authMode(id) { ui.authMode = id; renderAuth(); },
+  toggleSide() { document.querySelector('.side')?.classList.toggle('expanded'); },
   async googleLogin() {
+    const box = document.getElementById('authErr');
+    const gbtn = document.querySelector('[data-act="googleLogin"]');
+    if (box) box.innerHTML = '';
+    window.TasklyAuth?.clearLastAuthError?.();
+    if (gbtn) gbtn.disabled = true;
     try {
       await window.TasklyAuth.loginWithGoogle();
     } catch (err) {
-      const box = document.getElementById('authErr');
-      if (box) box.innerHTML = `<div class="err">${esc(err.message)}</div>`;
+      const msg = err?.message || 'تعذر تسجيل الدخول بجوجل.';
+      const now = document.getElementById('authErr');
+      if (now) now.innerHTML = `<div class="err" style="margin-bottom:14px;line-height:1.7">${esc(msg)}</div>`;
+      else console.error('[Taskly auth] googleLogin:', msg);
+    } finally {
+      const btnNow = document.querySelector('[data-act="googleLogin"]');
+      if (btnNow) btnNow.disabled = false;
     }
   },
   async logout() {
@@ -1931,19 +2139,25 @@ const A = {
   async delSession(id) { const res = await api(`/api/sessions/${id}`, { method: 'DELETE' }); S = res.state; render(); },
   async reqNotif() {
     const perm = await window.TasklyAudio.requestNotificationPermission();
-    toast(perm === 'granted' ? 'اتفعّلت إشعارات المتصفح ✓' : 'المتصفح رفض الإذن أو غير مدعوم');
+    toast(perm === 'granted' ? 'اتفعّلت إشعارات المتصفح' : 'المتصفح رفض الإذن أو غير مدعوم');
   },
   testAlert() {
     window.TasklyAudio.triggerAlert({ title: 'Taskly · تجربة التنبيه', body: 'كده هيوصلك التنبيه لما التايمر يخلص.', soundEnabled: true, notifEnabled: true, vibrateEnabled: true });
     toast('تم تشغيل تنبيه تجريبي');
   },
   statRange(id) { ui.statRange = Number(id); render(); },
-  async setTheme(id) { const res = await api('/api/user/settings', { method: 'POST', body: { theme: id } }); S = res.state; render(); },
+  async setTheme(id) {
+    const t = applyTheme(id);
+    paintThemePicker();
+    const name = THEMES.find(x => x.id === t)?.name || '';
+    toast(`اتغير مظهر التطبيق: ${name}`);
+    await saveTheme(t);
+  },
   async setDensity(id) { const res = await api('/api/user/settings', { method: 'POST', body: { density: id } }); S = res.state; render(); },
   async toggleTheme() {
-    const dark = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme === undefined && matchMedia('(prefers-color-scheme:dark)').matches);
-    const res = await api('/api/user/settings', { method: 'POST', body: { theme: dark ? 'light' : 'dark' } });
-    S = res.state; render();
+    const current = normalizeTheme(document.documentElement.getAttribute('data-theme') || (S && S.settings.theme));
+    const next = THEMES[(THEME_IDS.indexOf(current) + 1) % THEMES.length];
+    await A.setTheme(next.id);
   },
   clearDemo() { confirmBox('هتتمسح البيانات التجريبية وتبدأ بحساب نظيف.', async () => { const res = await api('/api/user/demo', { method: 'POST', body: { action: 'clear' } }); S = res.state; render(); toast('ابدأ بإضافة موادك'); }, 'امسحها'); },
   loadDemo() { confirmBox('ده هيستبدل بياناتك الحالية ببيانات تجريبية.', async () => { const res = await api('/api/user/demo', { method: 'POST', body: { action: 'load' } }); S = res.state; render(); }, 'حمّل'); },
@@ -2100,9 +2314,9 @@ const A = {
   async testVoiceToken(provider) {
     try {
       const res = await api('/api/ai/voice/token', { method: 'POST', body: { provider } });
-      ui.aiVoiceStatus = `✓ تم إصدار Ephemeral Session Token بنجاح من ${res.provider} جاهز لربط WebRTC Audio.`;
+      ui.aiVoiceStatus = `تم إصدار Ephemeral Session Token بنجاح من ${res.provider} جاهز لربط WebRTC Audio.`;
     } catch (err) {
-      ui.aiVoiceStatus = `ℹ️ ${err.message}`;
+      ui.aiVoiceStatus = `${err.message}`;
     }
     render();
   },
@@ -2143,7 +2357,7 @@ document.addEventListener('submit', async e => {
     try {
       if (ui.authMode === 'reset') {
         await window.TasklyAuth.resetPassword(email);
-        if (errBox) errBox.innerHTML = `<div class="demo-banner" style="margin-bottom:12px"><span>✓ اتبعت رابط إعادة تعيين كلمة المرور إلى ${esc(email)}.</span></div>`;
+        if (errBox) errBox.innerHTML = `<div class="demo-banner" style="margin-bottom:12px"><span>اتبعت رابط إعادة تعيين كلمة المرور إلى ${esc(email)}.</span></div>`;
         return;
       }
       if (ui.authMode === 'register') {
@@ -2348,6 +2562,14 @@ async function syncSessionFromServer() {
 
   const res = await api('/api/me');
   S = res.state;
+  // The saved theme lives with the user's settings: apply it before the first render.
+  const serverTheme = String(S.settings?.theme || '');
+  if (THEME_IDS.includes(serverTheme)) {
+    applyTheme(serverTheme);
+    try { localStorage.setItem(THEME_KEY, serverTheme); } catch (_) { /* private mode */ }
+  } else {
+    applyTheme(storedTheme());
+  }
   timerReset('focus');
 
   // Reconnect/restore active timer safely after page reload
@@ -2402,29 +2624,88 @@ function renderBootFatal(message) {
   </div></div>`;
 }
 
+window.render = render;
+// One small line under the chat card, only when the last request failed.
+window.TasklyAgentStatus = {
+  setError(text) {
+    const next = String(text || '').trim().slice(0, 200);
+    if (!next) return;
+    ui.agentError = next;
+    if (S && route() === 'ai') render();
+  },
+  clear() {
+    if (!ui.agentError) return;
+    ui.agentError = '';
+    if (S && route() === 'ai') render();
+  }
+};
+
+// The server already sends a specific Arabic reason (bad credentials, Firestore,
+// clock, network). Only a request that never reached the server needs new text.
+function sessionErrorText(err) {
+  const message = String(err?.message || '').trim();
+  if (err?.status) return message || `فشل الطلب (HTTP ${err.status}).`;
+  if (/failed to fetch|networkerror|load failed|fetch failed/i.test(message) || !message) {
+    return 'مش قادر أوصل للسيرفر. اتأكد إن السيرفر شغال (npm start) وإن النت واصل، وبعدين اضغط «إعادة المحاولة».';
+  }
+  return message;
+}
+
+let startingSession = false;
+
+// One place that turns a Firebase user into the app. Called once at boot and
+// again only after a real sign-in event.
+async function startUserSession() {
+  if (S || startingSession) return;
+  startingSession = true;
+  try {
+    await syncSessionFromServer();
+  } catch (err) {
+    console.error('[Taskly boot] session sync failed:', err?.status || '', err?.message || err);
+    if (!window.TasklyAuth?.getCurrentUser?.()) {
+      S = null;
+      renderAuth();
+    } else {
+      // Still signed in with Firebase. A server-side token or data problem must
+      // not sign the person out; show the reason with a retry instead.
+      renderBootFatal(`أنت مسجل دخول، بس السيرفر مش راضي يجهز بياناتك.\n${sessionErrorText(err)}`);
+    }
+  } finally {
+    startingSession = false;
+  }
+}
+
 (async function boot() {
   if (!location.hash) history.replaceState(null, '', '#home');
   try {
     const authClient = await waitForAuthModule();
+    // The login form must not appear before the Google round-trip is read.
+    ui.authBusy = true;
+    renderAuth();
+    console.info('[Taskly boot] resolving sign-in state (redirect result is read once)...');
     await authClient.init();
+    ui.authBusy = false;
     authClient.onAuthChanged(async user => {
+      if (ui.authBusy) return;          // redirect result still resolving
       if (!user) {
-        S = null;
-        window.TasklyRTC.disconnect();
-        renderAuth();
+        if (S) {
+          S = null;
+          ui.agentError = '';
+          window.TasklyRTC.disconnect();
+          renderAuth();
+        }
         return;
       }
-      try {
-        await syncSessionFromServer();
-      } catch (err) {
-        S = null;
-        renderAuth();
-        const box = document.getElementById('authErr');
-        if (box) box.innerHTML = `<div class="err">${esc(err.message)}</div>`;
-      }
+      if (S || startingSession) return; // already showing this user: no re-render
+      await startUserSession();
     });
+    const current = authClient.getCurrentUser();
+    console.info('[Taskly boot] initial user:', current?.uid || '(none)');
+    if (current) await startUserSession();
+    else renderAuth();
   } catch (err) {
     console.error('[Taskly boot]', err);
+    ui.authBusy = false;
     renderBootFatal(err?.message || 'تعذر تشغيل نظام المصادقة.');
   }
 })();

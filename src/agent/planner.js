@@ -33,10 +33,14 @@ function buildCatalog(registry) {
   }));
 }
 
-function systemPrompt(registry, maxSteps) {
+function systemPrompt(registry, maxSteps, now = new Date()) {
+  // The model has no clock of its own: without an explicit date it invents due
+  // dates (it produced 2023 dates when asked for "tomorrow").
+  const today = new Date(now).toISOString().slice(0, 10);
   return [
     'أنت مخطط وكيل (planner) داخل منصة Taskly الدراسية.',
     'مهمتك: تحويل طلب الطالب إلى خطة خطوات محددة تستخدم أدوات مسجّلة فقط.',
+    `تاريخ اليوم (UTC) هو ${today}. احسب كل تاريخ نسبي (غدًا، بعد أسبوع...) من هذا التاريخ بصيغة YYYY-MM-DD.`,
     '',
     'قواعد صارمة:',
     '1. أعد JSON صالحًا فقط — بدون شرح خارجي وبدون Markdown.',
@@ -173,7 +177,13 @@ function createPlanner({ registry, llm, maxSteps = DEFAULT_MAX_STEPS, clock = Da
         cause: err,
         // Provider errors are logged server-side after scrubbing: keys sometimes
         // appear inside URLs in upstream error bodies.
-        details: { message: scrubProviderMessage(err && err.message) }
+        details: {
+          message: scrubProviderMessage(err && err.message),
+          provider: (err && err.provider) || null,
+          failures: Array.isArray(err && err.failures)
+            ? err.failures.map(f => ({ provider: f.provider, status: f.status, message: scrubProviderMessage(f.message) }))
+            : undefined
+        }
       });
     }
     if (!res || typeof res.text !== 'string') {
@@ -196,7 +206,7 @@ function createPlanner({ registry, llm, maxSteps = DEFAULT_MAX_STEPS, clock = Da
       if (text.length > MAX_REQUEST_LENGTH) throw new AgentError('AGENT_INVALID_REQUEST', `الطلب أطول من الحد (${MAX_REQUEST_LENGTH} حرف).`);
       if (signal?.aborted) throw new AgentError('AGENT_CANCELLED', 'تم إلغاء التخطيط.');
 
-      const system = systemPrompt(registry, limit);
+      const system = systemPrompt(registry, limit, new Date(clock.now()));
       const first = await callProvider({ system, user: text });
 
       try {

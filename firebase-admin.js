@@ -66,10 +66,41 @@ function initFirebase() {
 
 initFirebase();
 
+// A real network call proves the credential works: a missing uid answers
+// auth/user-not-found only after Google accepted the service account. Without
+// this, a broken credential (bad key, or a server clock far from real time)
+// looks exactly like an expired user session.
+let _credentialCheck = null;
+
+async function credentialSelfCheck() {
+  if (_credentialCheck) return _credentialCheck;
+  if (!_app || !_auth) {
+    _credentialCheck = { ok: false, checked: true, error: 'Firebase Admin غير مهيأ على السيرفر' };
+    return _credentialCheck;
+  }
+  try {
+    await _auth.getUser('taskly-credential-selfcheck');
+    _credentialCheck = { ok: true, checked: true };
+  } catch (err) {
+    if (err && err.code === 'auth/user-not-found') {
+      _credentialCheck = { ok: true, checked: true };
+    } else {
+      _credentialCheck = { ok: false, checked: true, error: String((err && err.message) || err) };
+    }
+  }
+  return _credentialCheck;
+}
+
+function credentialStatus() {
+  return _credentialCheck || { ok: false, checked: false };
+}
+
 module.exports = {
   get app() { return _app; },
   get db() { return _db; },
   get auth() { return _auth; },
   get storage() { return _storage; },
+  credentialSelfCheck,
+  credentialStatus,
   FieldValue
 };

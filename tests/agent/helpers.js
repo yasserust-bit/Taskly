@@ -101,6 +101,13 @@ function createFixtureDataSource({ datasets = null, hooks = {} } = {}) {
     },
 
     // ── writes (UID-scoped) ──
+    async createSubject(uid, data) {
+      const b = bucket(uid);
+      const doc = { id: nextId(`${uid}-subject`), name: data.name, code: data.code || '', teacher: data.teacher || '', mark: 0, weekly: data.weekly ?? 0, isHeavy: Boolean(data.isHeavy) };
+      b.subjects.push(doc);
+      calls.writes.push({ op: 'createSubject', uid, id: doc.id });
+      return { ...doc };
+    },
     async createTask(uid, data) {
       const b = bucket(uid);
       const doc = { id: nextId(`${uid}-task`), title: data.title, subjectId: data.subjectId ?? null, due: data.due ?? null, importance: data.importance ?? 1, est: data.est ?? 30, notes: data.notes ?? '', done: false, doneAt: null };

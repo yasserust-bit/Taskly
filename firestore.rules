@@ -318,7 +318,7 @@ service cloud.firestore {
       return hasOnlyAllowedFields(allowed) &&
         hasRequiredFields(allowed) &&
         data.uid is string && data.uid == uid && uid.size() <= 128 &&
-        data.theme is string && data.theme in ['light', 'dark', 'auto'] &&
+        data.theme is string && data.theme in ['night', 'ocean', 'dawn', 'forest', 'sun', 'coal', 'light', 'dark', 'auto'] &&
         data.density is string && data.density in ['comfortable', 'compact'] &&
         data.dailyHours is number && data.dailyHours >= 0.5 && data.dailyHours <= 16 &&
         data.focusMin is int && data.focusMin >= 5 && data.focusMin <= 120 &&

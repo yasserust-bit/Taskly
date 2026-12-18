@@ -22,5 +22,9 @@ serviceAccountKey.json
 .tmp-*
 *.log
 coverage/
+dist-electron/
+build/
 .DS_Store
 Thumbs.db
+
+.env

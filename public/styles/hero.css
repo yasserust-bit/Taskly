@@ -1,0 +1,146 @@
+/* ============================================================
+   Taskly · Section 1: AI companion hero
+   ============================================================ */
+.hero{
+  position:relative;
+  min-height:100vh;
+  min-height:100dvh;
+  display:flex;flex-direction:column;
+  padding:26px clamp(18px,4vw,46px) 0;
+  background:var(--grad-hero);
+  overflow:hidden;
+  isolation:isolate;
+  z-index:1;
+}
+.hero::before{
+  /* soft aurora waves */
+  content:"";position:absolute;inset:auto -10% -12% -10%;height:52%;
+  background:
+    radial-gradient(58% 88% at 22% 84%,rgb(var(--accent-rgb) / .42),transparent 70%),
+    radial-gradient(52% 84% at 78% 92%,rgb(var(--accent3-rgb) / .4),transparent 72%),
+    radial-gradient(42% 70% at 50% 100%,rgb(var(--accent3-rgb) / .22),transparent 70%);
+  pointer-events:none;
+  z-index:-1;
+}
+.hero::after{
+  /* fine grain + vignette */
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;
+  background:radial-gradient(120% 90% at 50% 20%,transparent 55%,rgb(var(--bg-rgb) / .75) 100%);
+}
+
+/* top bar */
+/* logo on the visual left, notifications + avatar on the visual right (like the reference) */
+.hero-top{display:flex;flex-direction:row-reverse;align-items:center;justify-content:space-between;gap:16px;position:relative;z-index:3}
+.hero-brand{display:flex;align-items:center;gap:11px;font-family:var(--display);font-weight:800;font-size:22px;letter-spacing:-.03em}
+.hero-brand .logo{
+  width:38px;height:38px;border-radius:12px;background:var(--grad-purple);
+  display:grid;place-items:center;color:#fff;
+  box-shadow:0 16px 38px -14px rgb(var(--accent-rgb) / 1),inset 0 1px 0 rgba(255,255,255,.25);
+}
+.hero-brand .logo svg{width:19px;height:19px}
+.hero-actions{display:flex;align-items:center;gap:12px}
+.hero-bell{
+  position:relative;width:40px;height:40px;border-radius:50%;
+  display:grid;place-items:center;color:color-mix(in srgb,var(--text) 80%,var(--muted));
+  border:1px solid rgb(var(--muted-rgb) / .24);background:rgb(var(--card-rgb) / .78);
+  transition:border-color .18s,color .18s,transform .18s;
+}
+.hero-bell:hover{color:#fff;border-color:rgb(var(--accent2-rgb) / .6);transform:translateY(-1px)}
+.hero-bell svg{width:18px;height:18px}
+.hero-bell .badge{
+  position:absolute;top:-3px;inset-inline-end:-3px;min-width:17px;height:17px;padding:0 4px;
+  border-radius:99px;background:#EF4444;color:#fff;font-size:10px;font-weight:700;
+  display:grid;place-items:center;box-shadow:0 0 0 2px var(--bg);
+}
+.hero-avatar{
+  width:42px;height:42px;border-radius:50%;padding:2px;
+  background:linear-gradient(140deg,var(--violet),var(--cyan));
+  box-shadow:0 10px 30px -12px rgb(var(--accent3-rgb) / .8);
+}
+.hero-avatar .in{
+  width:100%;height:100%;border-radius:50%;overflow:hidden;
+  background:linear-gradient(150deg,color-mix(in srgb,var(--card) 76%,var(--accent2)),var(--card));
+  display:grid;place-items:center;font-weight:700;color:color-mix(in srgb,var(--accent2) 30%,#fff);font-size:15px;
+}
+.hero-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+
+/* stage */
+.hero-stage{
+  position:relative;flex:1;
+  display:flex;align-items:center;justify-content:center;
+  gap:clamp(16px,4vw,58px);
+  padding:clamp(18px,4vh,44px) 0 clamp(6px,2vh,20px);
+  max-width:1140px;width:100%;margin-inline:auto;
+}
+.hero-center{display:flex;flex-direction:column;align-items:center;gap:clamp(10px,1.6vh,20px);min-width:0}
+
+/* orb wrapper holds the reusable <taskly-orb> */
+.orb-wrap{position:relative;display:grid;place-items:center}
+
+/* greeting bubble */
+.hero-greet{
+  align-self:center;justify-self:start;max-width:340px;
+  padding:20px 22px;border-radius:22px;
+  background:linear-gradient(150deg,color-mix(in srgb,var(--card) 78%,var(--accent)),rgb(var(--card-rgb) / .8));
+  border:1px solid rgb(var(--accent2-rgb) / .32);
+  box-shadow:0 26px 70px -34px rgb(var(--accent-rgb) / .95);
+  position:relative;
+}
+.hero-greet::after{
+  content:"";position:absolute;inset-inline-end:-9px;top:38px;
+  width:16px;height:16px;transform:rotate(45deg);
+  background:color-mix(in srgb,var(--card) 82%,var(--accent));border-inline-end:1px solid rgb(var(--accent2-rgb) / .32);border-bottom:1px solid rgb(var(--accent2-rgb) / .32);
+}
+.hero-greet h1{font-size:clamp(19px,2.2vw,25px);font-weight:700;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hero-greet h1 .wave-ico{color:var(--violet)}
+.hero-greet h1 .wave-ico svg{width:22px;height:22px}
+.hero-greet p{margin-top:8px;color:color-mix(in srgb,var(--text) 80%,var(--muted));font-size:13.5px;line-height:1.7}
+.hero-greet .heart{color:#F472B6}
+.hero-greet .heart svg{width:13px;height:13px;display:inline-block;vertical-align:-1px}
+
+/* waveform + state chip */
+.hero-wave{display:flex;flex-direction:column;align-items:center;gap:14px;margin-top:4px}
+.state-chip{
+  display:inline-flex;align-items:center;gap:8px;
+  padding:8px 16px;border-radius:99px;
+  background:rgb(var(--card-rgb) / .9);border:1px solid rgb(var(--muted-rgb) / .28);
+  color:var(--text);font-size:12.5px;font-weight:500;
+}
+.state-chip .led{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 10px currentColor;transition:background .25s,box-shadow .25s}
+.state-chip[data-state="idle"] .led{background:var(--muted)}
+.state-chip[data-state="listening"] .led{background:var(--cyan);box-shadow:0 0 12px var(--cyan);animation:pulseLed 1.6s infinite}
+.state-chip[data-state="thinking"] .led{background:var(--violet);box-shadow:0 0 12px var(--violet);animation:pulseLed 1.1s infinite}
+.state-chip[data-state="speaking"] .led{background:var(--success);box-shadow:0 0 12px var(--success);animation:pulseLed .9s infinite}
+.state-chip[data-state="interrupted"] .led{background:#F59E0B;box-shadow:0 0 12px #F59E0B}
+@keyframes pulseLed{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}
+
+/* scroll cue */
+.hero-scroll{
+  display:flex;flex-direction:column;align-items:center;gap:8px;
+  padding-bottom:18px;color:var(--muted);font-size:11.5px;letter-spacing:.08em;
+  background:none;border:0;margin-inline:auto;transition:color .2s;
+}
+.hero-scroll:hover{color:var(--text)}
+.hero-scroll .chev{
+  width:40px;height:40px;border-radius:50%;display:grid;place-items:center;
+  border:1px solid rgb(var(--muted-rgb) / .35);background:rgb(var(--card-rgb) / .6);
+  animation:bob 2.4s ease-in-out infinite;
+}
+.hero-scroll svg{width:17px;height:17px}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(6px)}}
+
+/* scroll transition: hero content recedes, dashboard takes over */
+.hero-inner{transition:opacity .5s var(--ease),transform .6s var(--ease)}
+body.hero-scrolled .hero-inner{opacity:.18;transform:translateY(-36px)}
+body.hero-scrolled .hero-scroll{opacity:0;pointer-events:none}
+body.hero-scrolled .hero::before{opacity:.55}
+
+/* the dashboard panel laps over the hero edge */
+#app{border-radius:28px 28px 0 0;background:var(--bg);box-shadow:0 -30px 80px -40px rgb(var(--bg-rgb) / 1)}
+body.has-hero #app{margin-top:-88px;position:relative;z-index:2}
+
+@media (max-width:960px){
+  .hero-stage{flex-direction:column;justify-content:center}
+  .hero-greet{max-width:none;text-align:center;width:100%}
+  .hero-greet::after{display:none}
+}

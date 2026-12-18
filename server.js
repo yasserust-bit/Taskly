@@ -16,25 +16,31 @@ const cors = require('cors');
 const multer = require('multer');
 const helmet = require('helmet');
 
-// Load .env if present (never exposed to browser)
+// Load .env if present (never exposed to browser).
+// The desktop (Electron) shell sets TASKLY_ENV_FILE to a .env stored outside the app bundle.
 (function loadEnv() {
-  const envPath = path.join(__dirname, '.env');
-  if (!fs.existsSync(envPath)) return;
-  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
-    const t = line.trim();
-    if (!t || t.startsWith('#')) continue;
-    const eq = t.indexOf('=');
-    if (eq === -1) continue;
-    const key = t.slice(0, eq).trim();
-    let val = t.slice(eq + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-      val = val.slice(1, -1);
+  const envFiles = [];
+  if (process.env.TASKLY_ENV_FILE) envFiles.push(process.env.TASKLY_ENV_FILE);
+  envFiles.push(path.join(__dirname, '.env'));
+  for (const envPath of envFiles) {
+    if (!envPath || !fs.existsSync(envPath)) continue;
+    for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+      const t = line.trim();
+      if (!t || t.startsWith('#')) continue;
+      const eq = t.indexOf('=');
+      if (eq === -1) continue;
+      const key = t.slice(0, eq).trim();
+      let val = t.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (!process.env[key]) process.env[key] = val;
     }
-    if (!process.env[key]) process.env[key] = val;
+    break;
   }
 })();
 
-const { storage } = require('./firebase-admin');
+const { storage, credentialSelfCheck, credentialStatus } = require('./firebase-admin');
 const store = require('./firestore');
 const ai = require('./ai');
 const { extractPdfText } = require('./pdf');
@@ -42,7 +48,7 @@ const { attachWebSocketServer, getOnlineUserIds, getActiveRoomMemberCount } = re
 const agent = require('./src/agent');
 
 const PORT = Number(process.env.PORT) || 3000;
-const HOST = '0.0.0.0';
+const HOST = process.env.TASKLY_HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 const app = express();
@@ -75,6 +81,10 @@ function rateLimitAi(req, res, next) {
 app.use(helmet({
   contentSecurityPolicy: false,
   crossOriginEmbedderPolicy: false,
+  // same-origin would sever the link to every cross-origin popup, so the Google
+  // sign-in popup would look "closed" in the opener page. allow-popups keeps the
+  // isolation and lets our own popups talk back to the page.
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
   crossOriginResourcePolicy: { policy: 'same-site' }
 }));
 
@@ -169,29 +179,80 @@ app.use(express.json({ limit: '14mb' }));
 app.use(express.static(PUBLIC_DIR, { maxAge: 0, etag: false }));
 
 /* ── Firebase Auth Middleware ────────────────── */
+
+// A rejected token is a 401. Anything else (bad credentials, a server clock far
+// from real time, Firestore unreachable, quota, network) is a server problem and
+// must say so, because signing in again does not fix it.
+const TOKEN_REJECTION_CODES = new Set([
+  'auth/invalid-id-token', 'auth/id-token-expired', 'auth/id-token-revoked',
+  'auth/invalid-argument', 'auth/argument-error', 'auth/user-disabled',
+  'auth/user-not-found', 'auth/invalid-credential'
+]);
+
+function isClockSkewError(err) {
+  const text = `${err?.code || ''} ${err?.message || ''}`;
+  // Service-account sign-in and ID-token checks describe the same clock problem
+  // in different words. A token minted on real time looks "issued in the future"
+  // to a slow server clock, so this must be tested before the 401 code list.
+  return /not in a reasonable timeframe|short-lived token|invalid_grant|invalid jwt|clock|'iat' claim|iat.*future|not yet valid/i.test(text);
+}
+
 async function requireAuth(req, res, next) {
+  // Only the Authorization header carries a credential for HTTP APIs. Query
+  // parameters end up in proxy logs, browser history and Referer headers; the
+  // WebSocket upgrade has its own `?token=` path (ws-firebase.js) and does not
+  // reuse this middleware.
+  const authHeader = String(req.headers.authorization || '');
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+  if (!token) return res.status(401).json({ error: 'غير مسجل دخول' });
+
+  let decoded;
   try {
-    // Only the Authorization header carries a credential for HTTP APIs. Query
-    // parameters end up in proxy logs, browser history and Referer headers; the
-    // WebSocket upgrade has its own `?token=` path (ws-firebase.js) and does not
-    // reuse this middleware.
-    const authHeader = String(req.headers.authorization || '');
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    decoded = await store.verifyIdToken(token);
+  } catch (err) {
+    const code = String(err?.code || '');
+    // Admin SDK is not initialized at all: a server configuration problem.
+    if (/Firebase Auth غير مهيأ/.test(String(err?.message || ''))) {
+      console.error('[auth] verifyIdToken failed: Firebase Admin is not configured');
+      return res.status(503).json({ error: 'السيرفر مش مهيأ للتحقق من تسجيل الدخول (إعدادات Firebase ناقصة على السيرفر). المشكلة في السيرفر مش في حسابك.' });
+    }
+    if (isClockSkewError(err)) {
+      console.error('[auth] token check failed because the server clock is off:', code || '(no code)', err?.message || err);
+      return res.status(503).json({ error: 'ساعة السيرفر مش مظبوطة (فرقها عن الوقت الحقيقي كبير)، عشان كده مش قادر يتحقق من تسجيل الدخول. ظبّط الوقت في ويندوز ثم أعد تشغيل السيرفر — حسابك سليم.' });
+    }
+    if (TOKEN_REJECTION_CODES.has(code)) {
+      console.warn('[auth] ID token rejected:', code, err?.message || '');
+      return res.status(401).json({ error: 'جلسة الدخول غير صالحة أو منتهية. سجل الدخول مرة أخرى.' });
+    }
+    console.error('[auth] token verification failed (server side):', code || '(no code)', err?.message || err);
+    return res.status(503).json({ error: 'السيرفر مش قادر يتحقق من جلسة الدخول دلوقتي (مشكلة في السيرفر). جرّب «إعادة المحاولة» بعد شوية، ولو كملت شوف سجل السيرفر.' });
+  }
 
-    if (!token) return res.status(401).json({ error: 'غير مسجل دخول' });
-
-    const decoded = await store.verifyIdToken(token);
-    req.uid = decoded.uid;
+  try {
     req.user = await store.getOrCreateUser(decoded.uid, {
       email: decoded.email || '',
       displayName: decoded.name || '',
       photoURL: decoded.picture || ''
     });
-    next();
   } catch (err) {
-    res.status(401).json({ error: 'جلسة الدخول غير صالحة أو منتهية. سجل الدخول مرة أخرى.' });
+    console.error('[auth] user data load failed:', err?.code || '(no code)', err?.message || err);
+    // The startup credential probe tells us whether the server's own Firebase
+    // credential works. If it does not, the database call fails because of the
+    // server (clock or key), not because of the user's session.
+    const cred = credentialStatus();
+    if (isClockSkewError(err) || (!cred.ok && cred.checked && isClockSkewError({ message: cred.error || '' }))) {
+      return res.status(503).json({ error: 'ساعة السيرفر مش مظبوطة (فرقها عن الوقت الحقيقي كبير)، عشان كده مش قادر يقرأ بياناتك. ظبّط الوقت في ويندوز ثم أعد تشغيل السيرفر — حسابك سليم.' });
+    }
+    if (!cred.ok && cred.checked) {
+      return res.status(503).json({ error: 'السيرفر مش قادر يوصل لـ Firebase ببيانات الخدمة بتاعته (المشكلة في إعدادات السيرفر مش في حسابك). شوف سجل السيرفر.' });
+    }
+    return res.status(503).json({ error: 'تم التحقق من حسابك، بس السيرفر مش قادر يقرأ بياناتك من قاعدة البيانات دلوقتي. جرّب «إعادة المحاولة» بعد شوية.' });
   }
+  req.uid = decoded.uid;
+  next();
 }
+
 
 /* ── Public Endpoints (Safe config & health only) ── */
 app.get('/api/health', (req, res) => {
@@ -199,7 +260,9 @@ app.get('/api/health', (req, res) => {
     ok: true,
     ts: Date.now(),
     firebaseConfigured: Boolean(process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY),
-    webConfigReady: Boolean(process.env.FIREBASE_WEB_API_KEY && process.env.FIREBASE_PROJECT_ID)
+    webConfigReady: Boolean(process.env.FIREBASE_WEB_API_KEY && process.env.FIREBASE_PROJECT_ID),
+    // false here means the server cannot verify ID tokens, whatever the browser says.
+    serverAuthReady: credentialStatus().ok
   });
 });
 
@@ -214,6 +277,68 @@ app.get('/api/public-config', (req, res) => {
   };
   const configured = Boolean(firebaseWeb.apiKey && firebaseWeb.projectId && firebaseWeb.appId);
   res.json({ configured, firebaseConfig: configured ? firebaseWeb : null });
+});
+
+// Desktop (Electron) Google sign-in: the desktop shell signs in with Google in the
+// system browser (OAuth loopback + PKCE), gets a Google ID token, and posts it
+// here. The token is verified against GOOGLE_OAUTH_CLIENT_ID, then mapped to a
+// Firebase user (uid = Google account id, the same uid the Google provider uses)
+// and exchanged for a Firebase custom token for the web SDK.
+app.post('/api/auth/google/desktop', async (req, res) => {
+  try {
+    const clientId = (process.env.GOOGLE_OAUTH_CLIENT_ID || '').trim();
+    if (!clientId) {
+      return res.status(503).json({ error: 'تسجيل الدخول بجوجل في تطبيق الديسكتوب محتاج GOOGLE_OAUTH_CLIENT_ID في ملف .env. اضبطه ثم أعد تشغيل Taskly.' });
+    }
+    const idToken = String(req.body?.idToken || '').trim();
+    if (!idToken) return res.status(400).json({ error: 'رد جوجل ناقص. جرّب تسجيل الدخول تاني.' });
+
+    const adminAuth = require('./firebase-admin').auth;
+    if (!adminAuth) {
+      return res.status(503).json({ error: 'Firebase Admin مش مهيأ على السيرفر، فمش قادر أكمّل تسجيل الدخول بجوجل.' });
+    }
+
+    let payload;
+    try {
+      const { OAuth2Client } = require('google-auth-library');
+      const ticket = await new OAuth2Client(clientId).verifyIdToken({ idToken, audience: clientId });
+      payload = ticket.getPayload();
+    } catch (err) {
+      console.warn('[auth] desktop google id_token rejected:', err?.message || err);
+      return res.status(401).json({ error: 'تعذر التحقق من حساب جوجل. جرّب تسجيل الدخول تاني.' });
+    }
+    if (!payload?.sub || !payload.email || payload.email_verified !== true) {
+      return res.status(401).json({ error: 'حساب جوجل ده مش فيه بريد موثّق.' });
+    }
+
+    let uid = String(payload.sub);
+    try {
+      await adminAuth.getUser(uid);
+    } catch (err) {
+      if (err?.code !== 'auth/user-not-found') throw err;
+      try {
+        await adminAuth.createUser({
+          uid,
+          email: payload.email,
+          emailVerified: true,
+          displayName: payload.name || '',
+          photoURL: payload.picture || ''
+        });
+      } catch (err2) {
+        if (err2?.code === 'auth/email-already-exists') {
+          const existing = await adminAuth.getUserByEmail(payload.email);
+          uid = existing.uid;
+        } else {
+          throw err2;
+        }
+      }
+    }
+
+    const customToken = await adminAuth.createCustomToken(uid);
+    res.json({ customToken, uid });
+  } catch (err) {
+    respondError(res, err);
+  }
 });
 
 app.get('/api/rtc/config', requireAuth, (req, res) => {
@@ -285,7 +410,8 @@ app.post('/api/user/settings', requireAuth, async (req, res) => {
   try {
     const b = req.body || {};
     const upd = {};
-    if (['light', 'dark', 'auto'].includes(b.theme)) upd.theme = b.theme;
+    // Six palettes plus the old values (mapped to الليل on the client).
+    if (['night', 'ocean', 'dawn', 'forest', 'sun', 'coal', 'light', 'dark', 'auto'].includes(b.theme)) upd.theme = b.theme;
     if (['comfortable', 'compact'].includes(b.density)) upd.density = b.density;
     if (b.dailyHours !== undefined) upd.dailyHours = store.clamp(b.dailyHours || 3, 0.5, 16);
     if (b.focusMin !== undefined) upd.focusMin = store.clamp(Math.round(b.focusMin) || 25, 5, 120);
@@ -808,6 +934,18 @@ app.get('/api/agent/runs/:id', requireAuth, async (req, res) => {
   } catch (err) { respondAgentError(res, err); }
 });
 
+/* Voice function calling: same registry tools and approval flow as chat. */
+app.post('/api/agent/tools/call', requireAuth, rateLimitAi, async (req, res) => {
+  try {
+    const result = await agent.getAgentService().callTool({
+      uid: req.uid,
+      toolId: req.body?.toolId,
+      args: req.body?.args || {}
+    });
+    res.json(result);
+  } catch (err) { respondAgentError(res, err); }
+});
+
 /* ── Agent Approvals (Phase 3B) ─────────────── */
 app.get('/api/agent/approvals', requireAuth, async (req, res) => {
   // list pending approvals is not stored centrally; return empty scaffold
@@ -1049,8 +1187,39 @@ app.post('/api/ai/voice/token', requireAuth, rateLimitAi, async (req, res) => {
       return res.json({ provider: 'openai', clientSecret: session.client_secret });
     }
 
+    if (provider === 'gemini') {
+      const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+      if (!geminiKey) {
+        return res.status(503).json({
+          error: 'يتطلب المساعد الصوتي المباشر إعداد GEMINI_API_KEY. راجع docs/GEMINI-LIVE.md للتفاصيل.',
+          docs: 'https://ai.google.dev/gemini-api/docs/live-api/ephemeral-tokens'
+        });
+      }
+      // Short-lived token for the browser: the real key stays on the server.
+      // Defaults: 1 minute to open the session, 30 minutes to use it.
+      const model = (process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live').trim().replace(/^models\//, '');
+      const now = Date.now();
+      const token = await ai.httpJson('https://generativelanguage.googleapis.com/v1beta/auth_tokens', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey }
+      }, {
+        uses: 1,
+        expireTime: new Date(now + 30 * 60000).toISOString(),
+        newSessionExpireTime: new Date(now + 60000).toISOString()
+      });
+      res.set('Cache-Control', 'private, no-store');
+      return res.json({
+        provider: 'gemini',
+        model,
+        token: token.name,
+        expiresAt: token.expireTime || new Date(now + 30 * 60000).toISOString(),
+        newSessionExpiresAt: token.newSessionExpireTime || new Date(now + 60000).toISOString(),
+        endpoint: 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained'
+      });
+    }
+
     return res.status(503).json({
-      error: 'يتطلب Gemini Live API إعداد GEMINI_API_KEY وتفعيل Live Interactions / Ephemeral Auth Tokens. راجع ARCHITECTURE.md لتفاصيل التفعيل.',
+      error: 'مزود الصوت غير معروف. استخدم openai أو gemini. راجع docs/GEMINI-LIVE.md.',
       providers: {
         openaiRealtime: Boolean(process.env.OPENAI_API_KEY),
         geminiLive: Boolean(process.env.GEMINI_API_KEY)
@@ -1090,4 +1259,10 @@ attachWebSocketServer(server);
 
 server.listen(PORT, HOST, () => {
   console.log(`Taskly Firebase server running at http://${HOST}:${PORT}`);
+  try { ai.logProviderChoice(); } catch (err) { console.warn('[ai] provider check failed:', err && err.message); }
+  // Fail loudly at startup instead of turning every request into "session expired".
+  credentialSelfCheck().then(result => {
+    if (result.ok) console.log('[firebase-admin] credential check: OK — the server can verify ID tokens.');
+    else console.error('[firebase-admin] credential check FAILED — the server cannot verify ID tokens:', result.error);
+  }).catch(err => console.error('[firebase-admin] credential check crashed:', err && err.message));
 });

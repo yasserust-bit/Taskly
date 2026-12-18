@@ -27,7 +27,7 @@ async function runTool(registry, id, args, uid = UID_A) {
   return { output, verification, tool: checked.tool };
 }
 
-test('write catalog declares exactly eight approval-gated tools', () => {
+test('write catalog declares exactly nine approval-gated tools', () => {
   const { registry } = setup();
   const writeIds = registry.list().filter(t => t.scope === 'write').map(t => t.id).sort();
   assert.deepEqual(writeIds, [
@@ -35,6 +35,7 @@ test('write catalog declares exactly eight approval-gated tools', () => {
     'complete_task',
     'create_calendar_event',
     'create_goal',
+    'create_subject',
     'create_task',
     'delete_calendar_event',
     'delete_task',
